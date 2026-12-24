@@ -12,6 +12,9 @@
  *
  * Usage: pokeheartgold [--lang fr|en] [--data DIR] [--save FILE] [--scale N]
  *                      [--rom-dir DIR] [--mod-patch FILE]
+ *                      [--connect HOST[:PORT]] [--password TEXT] [--name TEXT]
+ * --connect joins a multiplayer server at start-up (mp/mp_client.c); the same
+ * can be done at any time with F6.
  * First run: the player's ROM (*.nds) in the game folder, or else in rom_dir
  * (--rom-dir, config.ini [options] rom_dir), is extracted to
  * pc_data/<lang> (install_pc.c); the language follows the ROM.
@@ -89,6 +92,7 @@ int main(int argc, char **argv) {
     const char *data = getenv("PHG_DATA_DIR");
     const char *save = NULL;   /* NULL: save.bin next to the game data */
     const char *mod_patch = NULL;   /* NULL: PHG_MOD_PATCH or mods/patch_<lang>.mpatch */
+    const char *mp_address = NULL, *mp_password = NULL, *mp_name = NULL;
     int scale = 0;   /* 0: window_scale from config.ini */
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--lang")) lang = argv[i + 1];
@@ -96,8 +100,12 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--save")) save = argv[i + 1];
         else if (!strcmp(argv[i], "--scale")) scale = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "--rom-dir")) pc_install_set_rom_dir(argv[i + 1]);
+        else if (!strcmp(argv[i], "--connect")) mp_address = argv[i + 1];
+        else if (!strcmp(argv[i], "--password")) mp_password = argv[i + 1];
+        else if (!strcmp(argv[i], "--name")) mp_name = argv[i + 1];
         else {
-            fprintf(stderr, "usage: pokeheartgold [--lang fr|en] [--data DIR] [--save FILE] [--scale N] [--rom-dir DIR]\n");
+            fprintf(stderr, "usage: pokeheartgold [--lang fr|en] [--data DIR] [--save FILE] [--scale N] [--rom-dir DIR]\n"
+                            "                     [--connect HOST[:PORT]] [--password TEXT] [--name TEXT]\n");
             return 2;
         }
     }
@@ -138,6 +146,7 @@ int main(int argc, char **argv) {
         pc_fatal("Nitro layer init failed (see log above)");
     }
     load_mod_patch(mod_patch, lang);
+    pc_mp_start(mp_address, mp_password, mp_name);
     pc_log("starting NitroMain (lang=%s)", lang);
     pc_run_on_low_stack(run_game, NULL);   /* game code keeps stack addresses in 32-bit words */
     return 0;

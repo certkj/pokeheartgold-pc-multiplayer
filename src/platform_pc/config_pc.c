@@ -15,6 +15,7 @@
  *   [options]    fast_forward_speed = 4   (0 = as fast as possible)
  *                rom_dir = D:\roms        (where to look for the player's ROM)
  *   [display]    fullscreen, layout (stacked / side_by_side), window_scale
+ *   [multiplayer] name, address, password   (what the F6 panel shows at start)
  */
 #include "platform_pc.h"
 
@@ -34,6 +35,7 @@ static const char *const s_button_names[PC_BUTTON_COUNT] = {
 
 static const char *const s_hotkey_names[PC_HOTKEY_COUNT] = {
     "Quit", "SwapScreens", "Lid", "Fullscreen", "FastForward", "FastForwardToggle", "Mute", "Screenshot", "Filter",
+    "Multiplayer",
 };
 
 static const char *const s_default_ini =
@@ -87,6 +89,8 @@ static const char *const s_default_ini =
     "Screenshot = F12\n"
     "; cycles the picture filter\n"
     "Filter = F7\n"
+    "; opens the online multiplayer panel\n"
+    "Multiplayer = F6\n"
     "\n"
     "[options]\n"
     "; speed while fast-forwarding: 2..10 times, 0 = as fast as possible\n"
@@ -117,7 +121,16 @@ static const char *const s_default_ini =
     ";                 scanlines (CRT look), lcd (DS screen grid)\n"
     "filter = sharp\n"
     "; window size at start, in multiples of the DS resolution\n"
-    "window_scale = 2\n";
+    "window_scale = 2\n"
+    "\n"
+    "; Online multiplayer: what the F6 panel shows when the game starts.\n"
+    "; address: the server, as host or host:port (default port 7820). Letters\n"
+    "; without accents, digits and signs only. This file is plain text: do not\n"
+    "; reuse a password that protects something else.\n"
+    "[multiplayer]\n"
+    "name = Player\n"
+    "address =\n"
+    "password =\n";
 
 /* ---------------------------------------------------------------- parsing */
 
@@ -221,6 +234,16 @@ static void parse(const char *text) {
                 SDL_strlcpy(s_cfg.romDir, value, sizeof s_cfg.romDir);
             } else {
                 pc_warn("config: unknown option '%s'", key);
+            }
+        } else if (SDL_strcasecmp(section, "multiplayer") == 0) {
+            if (SDL_strcasecmp(key, "name") == 0) {
+                SDL_strlcpy(s_cfg.mpName, value, sizeof s_cfg.mpName);
+            } else if (SDL_strcasecmp(key, "address") == 0) {
+                SDL_strlcpy(s_cfg.mpAddress, value, sizeof s_cfg.mpAddress);
+            } else if (SDL_strcasecmp(key, "password") == 0) {
+                SDL_strlcpy(s_cfg.mpPassword, value, sizeof s_cfg.mpPassword);
+            } else {
+                pc_warn("config: unknown multiplayer option '%s'", key);
             }
         } else if (SDL_strcasecmp(section, "display") == 0) {
             if (SDL_strcasecmp(key, "fullscreen") == 0) {

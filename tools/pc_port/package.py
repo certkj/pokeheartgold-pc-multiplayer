@@ -3,8 +3,9 @@
 
     python tools/pc_port/package.py [--build build-clang] [--out dist]
 
-Contents: the game executable (stripped), README.txt (docs/pc_port/README_PC.md) and
-an empty mods/ folder (config.ini is written with defaults on first run). NO game data is ever packaged: on first run the game
+Contents: the game executable (stripped), the multiplayer server when it was
+built, README.txt (docs/pc_port/README_PC.md), MULTIPLAYER.txt and an empty
+mods/ folder (config.ini is written with defaults on first run). NO game data is ever packaged: on first run the game
 extracts the player's own ROM (any *.nds file put next to the executable).
 
 The unstripped executable is kept as dist/symbols/<name> so that crash logs
@@ -55,14 +56,21 @@ def main():
     dst = folder / exe_name
     shutil.copy2(exe, dst)
     strip = shutil.which("llvm-strip") or shutil.which("strip")
+    exes = [dst]
+    server = build / f"hgmp_server{ext}"
+    if server.is_file():
+        shutil.copy2(server, folder / server.name)
+        exes.append(folder / server.name)
     if strip:
         # llvm-strip / GNU strip: --strip-debug; Apple's strip only knows -S.
         is_apple = sys.platform == "darwin" and "llvm" not in pathlib.Path(strip).name
-        subprocess.run([strip, "-S" if is_apple else "--strip-debug", str(dst)], check=True)
+        for e in exes:
+            subprocess.run([strip, "-S" if is_apple else "--strip-debug", str(e)], check=True)
     else:
         print("warning: no strip tool found, the executable keeps its debug info")
 
     shutil.copy2(ROOT / "docs" / "pc_port" / "README_PC.md", folder / "README.txt")
+    shutil.copy2(ROOT / "docs" / "pc_port" / "MULTIPLAYER.md", folder / "MULTIPLAYER.txt")
     (folder / mods).mkdir()
     (folder / mods / "LISEZMOI-README.txt").write_text(
         "Fichiers de mod : meme chemin que dans la ROM (ex. a/0/1/2). Voir README.txt.\n"

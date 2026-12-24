@@ -172,7 +172,7 @@ bool     pc_input_lid_closed(void);   /* PAD_DetectFold equivalent      */
 enum PcHotkey {
     PC_HOTKEY_QUIT, PC_HOTKEY_SWAP_SCREENS, PC_HOTKEY_LID, PC_HOTKEY_FULLSCREEN,
     PC_HOTKEY_FAST_FORWARD, PC_HOTKEY_FAST_FORWARD_TOGGLE, PC_HOTKEY_MUTE, PC_HOTKEY_SCREENSHOT,
-    PC_HOTKEY_FILTER,
+    PC_HOTKEY_FILTER, PC_HOTKEY_MULTIPLAYER,
     PC_HOTKEY_COUNT
 };
 typedef struct PcConfig {
@@ -188,9 +188,17 @@ typedef struct PcConfig {
     int     windowScale;
     char    language[8];                               /* [options] auto, fr, en... */
     char    romDir[512];                               /* [options] rom_dir, "" = none */
+    char    mpName[17];                                /* [multiplayer] */
+    char    mpAddress[121];
+    char    mpPassword[64];
 } PcConfig;
 void            pc_config_load(void);
 const PcConfig *pc_config(void);
+
+/* ------------------------------------------------------------- mp_ui.c */
+/* Connects to a multiplayer server at start-up. NULL password / name: from
+ * config.ini. NULL address: only fills in the connection panel (F6). */
+void     pc_mp_start(const char *address, const char *password, const char *name);
 
 /* ----------------------------------------------------------- save_pc.c */
 /* HGSS uses a 4 Mbit (512 KiB) SPI flash backup chip. */

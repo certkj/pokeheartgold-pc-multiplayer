@@ -60,7 +60,7 @@ jobs:
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPHG_GAME_VERSION=${{ matrix.version }}
 
       - name: Build
-        run: cmake --build build --target pokeheartgold phg_m2_selftest
+        run: cmake --build build --target pokeheartgold phg_m2_selftest hgmp_server phg_mp_testclient
 
       - name: Link diagnostics
         if: failure()
@@ -74,6 +74,9 @@ jobs:
           SDL_VIDEODRIVER: dummy
           SDL_AUDIODRIVER: dummy
         run: cd build && ./phg_m2_selftest --data ../files --save m2_selftest_save.bin
+
+      - name: Multiplayer test (server and clients, no game data)
+        run: ctest --test-dir build -R mp_test --output-on-failure
 
       - name: Package
         run: python3 tools/pc_port/package.py --build build --out dist || python tools/pc_port/package.py --build build --out dist

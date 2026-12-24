@@ -123,7 +123,7 @@ language.
 Arrows = D-pad, X/Z/S/A = A/B/X/Y, Q/W = L/R, Enter = Start, Right Shift or
 Backspace = Select, mouse = touch screen. Gamepads use Nintendo positions
 (east = A, south = B). Hotkeys: Tab fast-forward (hold), F8 fast-forward
-toggle, M mute, F12 screenshot, F9 screen layout, F10 lid (sleep), F11
+toggle, F6 multiplayer, M mute, F12 screenshot, F9 screen layout, F10 lid (sleep), F11
 fullscreen, Esc quit. Soft reset: L+R+Start+Select.
 
 Everything is configurable in `config.ini`.
@@ -131,4 +131,5 @@ Everything is configurable in `config.ini`.
 ### Limitations
 
 Wireless and online features (trades, wireless battles, Wi-Fi, GTS,
-Pokéwalker) are not available.
+Pokéwalker) are not available. This fork is adding its own online multiplayer
+(F6): see `MULTIPLAYER.txt` (`docs/pc_port/MULTIPLAYER.md` in the sources).

@@ -14,6 +14,7 @@
  *                   an FBO, composited as BG0 of engine A.
  */
 #include "platform_pc.h"
+#include "mp/mp_ui.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -379,10 +380,17 @@ void pc_gfx_present(void) {
     p_glUniform1i(p_glGetUniformLocation(s_prog, "u_mode"), s_filter);
     p_glBindVertexArray(s_vao);
     p_glActiveTexture(GL_TEXTURE0);
+    static uint32_t s_top[PC_SCREEN_W * PC_SCREEN_H];   /* top screen + multiplayer messages */
+    const uint32_t *picture[2] = { s_fb[0], s_fb[1] };
+    if (mp_ui_update()) {
+        memcpy(s_top, s_fb[0], sizeof s_top);
+        mp_ui_draw(s_top);
+        picture[0] = s_top;
+    }
     for (int i = 0; i < 2; i++) {
         glBindTexture(GL_TEXTURE_2D, s_tex[i]);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, PC_SCREEN_W, PC_SCREEN_H,
-                        GL_RGBA, GL_UNSIGNED_BYTE, s_fb[i]);
+                        GL_RGBA, GL_UNSIGNED_BYTE, picture[i]);
         const Rect *r = &s_rect[i];
         int vx = (int)(r->x * kx), vw = (int)(r->w * kx);
         int vh = (int)(r->h * ky);

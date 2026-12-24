@@ -10,10 +10,11 @@
  *   D-pad  arrows      A  X       B  Z       X  S       Y  A
  *   L      Q           R  W       Start Enter  Select Right Shift / Backspace
  *   Tab fast-forward (held), F8 fast-forward on/off, M mute, F12 screenshot,
- *   F7 picture filter, F9 swap screen layout, F10 close/open lid, F11 fullscreen, Esc quit.
+ *   F6 multiplayer panel, F7 picture filter, F9 swap screen layout, F10 close/open lid, F11 fullscreen, Esc quit.
  * Gamepads use the Nintendo *positional* layout (east = A, south = B).
  */
 #include "platform_pc.h"
+#include "mp/mp_ui.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -184,6 +185,9 @@ bool pc_input_poll(void) {
     SDL_Event ev;
     bool keep_running = true;
     while (SDL_PollEvent(&ev)) {
+        if (mp_ui_event(&ev)) {
+            continue;   /* typed in the multiplayer panel */
+        }
         switch (ev.type) {
         case SDL_QUIT:
             keep_running = false;
@@ -212,6 +216,10 @@ bool pc_input_poll(void) {
             case PC_HOTKEY_FILTER:
                 pc_gfx_set_filter((pc_gfx_filter() + 1) % PC_FILTER_COUNT);
                 pc_log("filter: %s", pc_gfx_filter_name(pc_gfx_filter()));
+                break;
+            case PC_HOTKEY_MULTIPLAYER:
+                mp_ui_toggle();
+                s_kbd_buttons = 0;   /* the panel takes the keyboard */
                 break;
             default:                      break;
             }

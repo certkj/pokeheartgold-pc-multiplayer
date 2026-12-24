@@ -24,6 +24,9 @@ add_library(phg_platform STATIC
     log_pc.c
     hw_pc.c
     crash_pc.c
+    mp/mp_common.c
+    mp/mp_client.c
+    mp/mp_ui.c
 )
 target_include_directories(phg_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
@@ -61,6 +64,40 @@ if(PKPC_RUST)
     target_link_libraries(phg_platform PUBLIC ${PKPC_LIB} ${_pkpc_sys})
 endif()
 target_link_libraries(phg_platform PUBLIC phg::SDL2 OpenGL::GL)
+if(WIN32)
+    target_link_libraries(phg_platform PUBLIC ws2_32)
+endif()
+
+# Identifier of the sources (phg_build_id.h), checked at every build: players
+# must run the same one to play together.
+add_custom_target(phg_build_id
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/pc_port/gen_build_id.py
+            ${PHG_GENERATED_DIR}/build_id/phg_build_id.h
+    BYPRODUCTS ${PHG_GENERATED_DIR}/build_id/phg_build_id.h
+    COMMENT "Checking the build identifier"
+    VERBATIM)
+add_dependencies(phg_platform phg_build_id)
+target_include_directories(phg_platform PRIVATE ${PHG_GENERATED_DIR}/build_id)
+
+# --- Multiplayer server: a console program without SDL or game code ----------
+add_executable(hgmp_server mp/mp_server.c mp/mp_common.c)
+if(WIN32)
+    target_link_libraries(hgmp_server PRIVATE ws2_32)
+endif()
+if(MINGW)
+    target_link_options(hgmp_server PRIVATE -static)
+endif()
+set_target_properties(hgmp_server PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+# Two clients without a window against a real server.
+add_executable(phg_mp_testclient tests/mp_testclient.c)
+target_link_libraries(phg_mp_testclient PRIVATE phg_platform)
+if(MINGW)
+    target_link_options(phg_mp_testclient PRIVATE -static)
+endif()
+set_target_properties(phg_mp_testclient PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+add_test(NAME mp_test
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/pc_port/mp_test.py ${CMAKE_BINARY_DIR})
 target_compile_definitions(phg_platform PUBLIC PLATFORM_PC=1 PHG_REPO_DIR="${PROJECT_SOURCE_DIR}"
     ${PHG_GAME_VERSION})   # names, ROM code, data folder of the version (platform_pc.h)
 
