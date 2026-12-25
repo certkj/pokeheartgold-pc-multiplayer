@@ -26,7 +26,7 @@ static int s_toasts;
 
 /* ------------------------------------------------------------- messages */
 
-static void toast(const char *text) {
+void pc_mp_toast(const char *text) {
     pc_log("mp: %s", text);
     if (s_toasts == MAX_TOASTS) {
         memmove(s_toast, s_toast + 1, sizeof s_toast[0] * --s_toasts);
@@ -42,7 +42,7 @@ bool mp_ui_update(void) {
         switch (ev.type) {
         case MP_EVENT_CONNECTED:
             snprintf(text, sizeof text, "Connected as %s", ev.text);
-            toast(text);
+            pc_mp_toast(text);
             /* the ones who were already there */
             MpPlayer players[MP_CLIENT_PLAYERS];
             int me = mp_client_players(players);
@@ -54,20 +54,20 @@ bool mp_ui_update(void) {
                 }
             }
             if (n > 0) {
-                toast(text);
+                pc_mp_toast(text);
             }
             mp_ui_set_typing(false);
             break;
         case MP_EVENT_JOINED:
             snprintf(text, sizeof text, "Player joined: %s", ev.text);
-            toast(text);
+            pc_mp_toast(text);
             break;
         case MP_EVENT_LEFT:
             snprintf(text, sizeof text, "Player left: %s", ev.text);
-            toast(text);
+            pc_mp_toast(text);
             break;
         case MP_EVENT_DISCONNECTED:
-            toast(ev.text);
+            pc_mp_toast(ev.text);
             break;
         }
     }
@@ -94,11 +94,11 @@ static void load_fields(void) {
 
 static void start_connection(void) {
     if (s_field[F_ADDRESS][0] == '\0' || s_field[F_PASSWORD][0] == '\0') {
-        toast(s_field[F_ADDRESS][0] == '\0' ? "Type the server address first." : "Type the password first.");
+        pc_mp_toast(s_field[F_ADDRESS][0] == '\0' ? "Type the server address first." : "Type the password first.");
         return;
     }
     if (!mp_client_connect(s_field[F_ADDRESS], s_field[F_PASSWORD], s_field[F_NAME])) {
-        toast("The last connection is still closing. Try again in a moment.");
+        pc_mp_toast("The last connection is still closing. Try again in a moment.");
     }
 }
 

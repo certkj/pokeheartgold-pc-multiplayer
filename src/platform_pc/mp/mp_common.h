@@ -18,6 +18,9 @@
  *                              or change of look
  *   server -> client  POSITION u8 id, the same; a new player also gets the last one
  *                              of everybody
+ *   client -> server  LINK     u8 targets (bit per player id), 1..MP_LINK_MAX bytes
+ *   server -> client  LINK     u8 id of the sender, the same bytes; in order. What
+ *                              they mean is between the games (mp_link.c)
  *   both ways         PING     empty, every MP_PING_MS; a side that hears nothing
  *                              for MP_TIMEOUT_MS drops the connection
  *
@@ -51,13 +54,14 @@ typedef int MpSocket;
 #endif
 
 #define MP_MAGIC        "HGMP"
-#define MP_PROTOCOL     2        /* bump when the messages below change */
+#define MP_PROTOCOL     3        /* bump when the messages below change */
 #define MP_DEFAULT_PORT 7820
 #define MP_MAX_PLAYERS  4
 #define MP_NAME_MAX     16       /* characters, terminator not included */
 #define MP_VERSION_MAX  40
 #define MP_PASSWORD_MAX 63
 #define MP_MAX_MESSAGE  1024     /* type + body */
+#define MP_LINK_MAX     512
 #define MP_PING_MS      5000
 #define MP_TIMEOUT_MS   20000
 #define MP_LOGIN_MS     10000    /* time allowed to log in */
@@ -65,6 +69,7 @@ typedef int MpSocket;
 enum {
     MP_MSG_HELLO = 1, MP_MSG_JOIN, MP_MSG_WELCOME, MP_MSG_REJECT,
     MP_MSG_JOINED, MP_MSG_LEFT, MP_MSG_PING, MP_MSG_POSITION,
+    MP_MSG_LINK,
 };
 enum {
     MP_REJECT_PROTOCOL = 1,   /* the server speaks another MP_PROTOCOL */

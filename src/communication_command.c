@@ -338,7 +338,7 @@ BOOL PacketPool_WriteFrame(PacketPool *pool, ByteWriter *writer, int next) {
             pool->current = node;
             return FALSE;
         }
-        MI_CpuFill8(node, 0, 16);
+        MI_CpuFill8(node, 0, sizeof(PacketNode));
         force = next;
     }
     for (i = 0; i < writer->remaining; i++) {

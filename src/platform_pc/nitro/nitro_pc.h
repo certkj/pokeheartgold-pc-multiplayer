@@ -56,7 +56,15 @@ void pc_gx_fifo_submit(const u32 *words, u32 count);
 #define PC_ADDR32(p) ((u32)pc_nitro_check_ptr32((const void *)(p), __FILE__, __LINE__))
 uintptr_t pc_nitro_check_ptr32(const void *p, const char *file, int line);
 
-/* wm_pc.c: the wireless manager as an empty radio. */
+/* wm_pc.c: the wireless manager, an empty radio except in an online session:
+ * then packets go to the players (bit per AID) through `send`, and those they
+ * sent come in through pc_wm_receive. */
+#define PC_WM_PACKET_MAX 480
+typedef void (*PcWmSend)(uint8_t aids, const uint8_t *packet, size_t size);
+void pc_wm_session_start(int aid, PcWmSend send);
+void pc_wm_session_end(void);
+void pc_wm_receive(int aid, const uint8_t *packet, size_t size);
+void pc_wm_player_left(int aid);
 void pc_wm_vblank(void);
 void pc_wm_reset(void);
 

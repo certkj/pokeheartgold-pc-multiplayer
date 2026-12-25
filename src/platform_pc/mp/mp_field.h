@@ -14,4 +14,7 @@
  * (FieldSystem_Main). */
 void pc_mp_field_update(FieldSystem *fieldSystem);
 
+/* The other player our player faces (or stands on), -1 if none. */
+int pc_mp_field_facing(FieldSystem *fieldSystem);
+
 #endif /* PHG_MP_FIELD_H */

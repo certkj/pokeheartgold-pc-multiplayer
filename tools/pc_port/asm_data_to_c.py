@@ -639,12 +639,19 @@ def convert(files, out_dir, types):
     # emitted whole; the inner labels become linker aliases (see emit_aliases).
     for f, syms in per_file:
         for i, s in enumerate(syms):
-            if (s.alias_of is not None or s.ctype is None
-                    or s.ctype.get_canonical().kind == ci.TypeKind.INCOMPLETEARRAY):
+            if s.alias_of is not None or s.ctype is None:
                 continue
-            ds_size = s.ctype.get_canonical().get_size()
+            canonical = s.ctype.get_canonical()
+            if canonical.kind == ci.TypeKind.INCOMPLETEARRAY:
+                # `extern T x[]`: a label in the middle of an element (the code
+                # reads one of its members through it) splits the table.
+                element = max(canonical.element_type.get_canonical().get_size(), 1)
+                complete = lambda: len(s.data) >= element
+            else:
+                ds_size = canonical.get_size()
+                complete = lambda: ds_size <= len(s.data)
             j = i + 1
-            while ds_size > len(s.data) and j < len(syms) and syms[j].section == s.section:
+            while not complete() and j < len(syms) and syms[j].section == s.section:
                 inner = syms[j]
                 start = len(s.data)
                 inner.alias_of = (s, start)

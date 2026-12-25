@@ -10,6 +10,7 @@
 #define PHG_MP_CLIENT_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "mp_position.h"
@@ -58,6 +59,12 @@ void        mp_client_check_field(void);
 bool        mp_client_next_position(int id, MpPosition *out);
 /* The latest one, taken already or not (the game forgets it in a soft reset). */
 bool        mp_client_last_position(int id, MpPosition *out);
+
+/* Messages from game to game (mp_link.h), to the players whose bits are set in
+ * `targets`: delivered in order. next_link gives the size, -1 when none waits. */
+#define MP_CLIENT_LINK_MAX 512   /* = MP_LINK_MAX */
+bool        mp_client_send_link(uint8_t targets, const void *data, size_t size);
+int         mp_client_next_link(int *from, uint8_t out[MP_CLIENT_LINK_MAX]);
 
 /* The version the players must share, e.g. "HeartGold-1a2b3c4d5e6f". */
 const char *mp_client_version(void);

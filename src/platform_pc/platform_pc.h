@@ -213,6 +213,9 @@ int             pc_exp_all(void);
  * config.ini. NULL address: only fills in the connection panel (F6). */
 void     pc_mp_start(const char *address, const char *password, const char *name);
 
+/* A message over the top screen for a few seconds (ASCII). */
+void     pc_mp_toast(const char *text);
+
 /* ----------------------------------------------------------- save_pc.c */
 /* HGSS uses a 4 Mbit (512 KiB) SPI flash backup chip. */
 #define PC_SAVE_SIZE   (512u * 1024u)

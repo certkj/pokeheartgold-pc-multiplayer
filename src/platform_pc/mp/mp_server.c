@@ -34,7 +34,7 @@ typedef struct {
     MpPosition position;
     size_t   in_len, out_len;
     uint8_t  in[2 + MP_MAX_MESSAGE];
-    uint8_t  out[16 * 1024];
+    uint8_t  out[64 * 1024];
 } Connection;
 
 static Connection s_conn[MAX_CONNECTIONS];
@@ -254,6 +254,23 @@ static void on_readable(Connection *c) {
             MpWriter w;
             position_message(&w, c);
             send_to_others(c, &w);
+        } else if (type == MP_MSG_LINK) {
+            uint8_t targets = mp_get_u8(&body);
+            size_t size = (size_t)(body.end - body.p);
+            if (body.bad || size == 0 || size > MP_LINK_MAX) {
+                drop(c, "invalid data");
+                return;
+            }
+            for (int i = 0; i < MAX_CONNECTIONS; i++) {
+                Connection *to = &s_conn[i];
+                if (to->used && to->joined && to != c && (targets >> to->id & 1)) {
+                    MpWriter w;
+                    mp_msg_begin(&w, MP_MSG_LINK);
+                    mp_put_u8(&w, c->id);
+                    mp_put_bytes(&w, body.p, size);
+                    send_msg(to, &w);
+                }
+            }
         }
         /* PING only proves that the player is there (last_received) */
     }

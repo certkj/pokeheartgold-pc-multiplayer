@@ -43,6 +43,7 @@
 
 #include "mp_client.h"
 #include "mp_field.h"
+#include "mp_link.h"
 #include "platform_pc.h"
 
 #include <stdlib.h>
@@ -437,6 +438,27 @@ static void UpdateRemote(FieldSystem *fieldSystem, Remote *r, int id, BOOL onlin
     UpdateMon(fieldSystem, r, id, figure, MapObjectManager_GetFirstActiveObjectByID(manager, PC_REMOTE_MON_ID + id));
 }
 
+int pc_mp_field_facing(FieldSystem *fieldSystem) {
+    PlayerAvatar *avatar = fieldSystem->playerAvatar;
+    int x = PlayerAvatar_GetXCoord(avatar), z = PlayerAvatar_GetZCoord(avatar);
+    int dir = PlayerAvatar_GetFacingDirection(avatar), on = -1;
+    int dx = (dir == DIR_EAST) - (dir == DIR_WEST), dz = (dir == DIR_SOUTH) - (dir == DIR_NORTH);
+    for (int id = 0; id < MP_CLIENT_PLAYERS; id++) {
+        LocalMapObject *figure = MapObjectManager_GetFirstActiveObjectByID(fieldSystem->mapObjectManager, PC_REMOTE_PLAYER_ID + id);
+        if (figure == NULL) {
+            continue;
+        }
+        int fx = MapObject_GetXCoord(figure), fz = MapObject_GetZCoord(figure);
+        if (fx == x + dx && fz == z + dz) {
+            return id;
+        }
+        if (fx == x && fz == z) {
+            on = id;
+        }
+    }
+    return on;
+}
+
 void pc_mp_field_update(FieldSystem *fieldSystem) {
     MpPlayer players[MP_CLIENT_PLAYERS];
     int me = mp_client_players(players);
@@ -475,4 +497,5 @@ void pc_mp_field_update(FieldSystem *fieldSystem) {
             UpdateRemote(fieldSystem, r, id, online);
         }
     }
+    pc_mp_link_update(fieldSystem);
 }

@@ -22,6 +22,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#if !defined(_WIN32)
+#include <dirent.h>
+#include <strings.h>
+#endif
 
 #if !defined(S_ISREG) && defined(S_IFMT) && defined(S_IFREG)
 #define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
@@ -155,6 +159,27 @@ bool pc_fs_setup_layers(const char *repo_dir, const char *lang) {
     return s_root_count > 0;
 }
 
+#if !defined(_WIN32)
+/* Gives the last name of the path the case it has on disk. */
+static bool fix_case(char *path) {
+    char *name = strrchr(path, '/');
+    *name = '\0';
+    DIR *dir = opendir(path);
+    *name++ = '/';
+    bool found = false;
+    for (struct dirent *e; dir != NULL && !found && (e = readdir(dir)) != NULL;) {
+        found = strcasecmp(e->d_name, name) == 0;
+        if (found) {
+            memcpy(name, e->d_name, strlen(name));
+        }
+    }
+    if (dir != NULL) {
+        closedir(dir);
+    }
+    return found;
+}
+#endif
+
 /* First layer providing nitro_path as a regular file. */
 static bool resolve(const char *nitro_path, char *out, size_t out_size) {
     for (int i = 0; i < s_root_count; i++) {
@@ -162,6 +187,14 @@ static bool resolve(const char *nitro_path, char *out, size_t out_size) {
             return true;
         }
     }
+#if !defined(_WIN32)
+    /* The DS ignores the case of names, and so does Windows. */
+    for (int i = 0; i < s_root_count; i++) {
+        if (build_host_path(i, nitro_path, out, out_size) && fix_case(out) && is_regular_file(out)) {
+            return true;
+        }
+    }
+#endif
     return false;
 }
 

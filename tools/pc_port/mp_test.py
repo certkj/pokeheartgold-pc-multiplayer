@@ -21,7 +21,7 @@ import time
 BUILD = pathlib.Path(sys.argv[1]).resolve()
 RUNNER = os.environ.get("MP_TEST_RUNNER", "").split()   # e.g. wine
 WAIT = 30   # more than MP_TIMEOUT_MS
-PROTOCOL = 2         # MP_PROTOCOL
+PROTOCOL = 3         # MP_PROTOCOL
 POSITION_SIZE = 21   # mp_put_position
 
 
@@ -150,6 +150,17 @@ def main():
         assert second_read(8) == bytes([first_id]) + position
         second.sendall(struct.pack("<HB", POSITION_SIZE + 1, 8) + position[::-1])
         assert first_read(8)[0] == second_id
+        # LINK: only to the players chosen, with who sent it.
+        def link(s, targets, data):
+            s.sendall(struct.pack("<HBB", len(data) + 2, 9, targets) + data)
+        link(first, 0xFF & ~(1 << second_id), b"not for you")
+        link(first, 1 << second_id, b"x" * 512)
+        assert second_read(9) == bytes([first_id]) + b"x" * 512
+        for i in range(200):
+            link(second, 1 << first_id, bytes([i]))
+        assert [first_read(9)[1] for i in range(200)] == list(range(200))
+        link(second, 1 << second_id, b"to myself")
+        print("ok   link messages")
         first.sendall(struct.pack("<HB", 5, 8) + b"abcd")   # too short
         server.expect("Player left: One (invalid data)")
         red.expect("LEFT")

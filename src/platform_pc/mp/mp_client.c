@@ -10,7 +10,7 @@
 
 #include <SDL.h>
 
-_Static_assert(MP_CLIENT_PLAYERS == MP_MAX_PLAYERS && sizeof(((MpPlayer *)0)->name) == MP_NAME_MAX + 1,
+_Static_assert(MP_CLIENT_PLAYERS == MP_MAX_PLAYERS && MP_CLIENT_LINK_MAX == MP_LINK_MAX && sizeof(((MpPlayer *)0)->name) == MP_NAME_MAX + 1,
                "mp_client.h must match mp_common.h");
 
 #define CONNECT_MS 8000   /* per address of the server */
@@ -67,7 +67,38 @@ static bool queue_take(PositionQueue *q, MpPosition *p) {
     return true;
 }
 
+/* Messages from game to game; `who`: targets when sending, else the sender. */
+#define MAX_LINK 256
+typedef struct {
+    struct { uint8_t who; uint16_t size; uint8_t data[MP_LINK_MAX]; } item[MAX_LINK];
+    int first, count;
+} LinkQueue;
+
+static bool link_put(LinkQueue *q, uint8_t who, const void *data, size_t size) {
+    if (q->count == MAX_LINK || size == 0 || size > MP_LINK_MAX) {
+        return false;
+    }
+    int i = (q->first + q->count++) % MAX_LINK;
+    q->item[i].who = who;
+    q->item[i].size = (uint16_t)size;
+    memcpy(q->item[i].data, data, size);
+    return true;
+}
+
+static int link_take(LinkQueue *q, uint8_t *who, uint8_t *out) {
+    if (q->count == 0) {
+        return -1;
+    }
+    int i = q->first, size = q->item[i].size;
+    *who = q->item[i].who;
+    memcpy(out, q->item[i].data, (size_t)size);
+    q->first = (q->first + 1) % MAX_LINK;
+    q->count--;
+    return size;
+}
+
 /* Under s_lock too. */
+static LinkQueue s_link_out, s_link_in;
 static PositionQueue s_to_send, s_heard[MP_MAX_PLAYERS];
 static MpPosition s_last[MP_MAX_PLAYERS];   /* map MP_NOWHERE: none yet */
 static bool     s_position_known;    /* the server has a valid position of us */
@@ -258,6 +289,7 @@ static bool on_message(uint8_t type, MpReader *r) {
         if (ok) {
             s_state = MP_ONLINE;
             s_to_send.count = 0;
+            s_link_out.count = s_link_in.count = 0;
             s_position_known = false;
             push_event(MP_EVENT_CONNECTED, (uint8_t)s_my_id, s_players[s_my_id].name);
         }
@@ -285,9 +317,35 @@ static bool on_message(uint8_t type, MpReader *r) {
             queue_put(&s_heard[id], &p);
             s_last[id] = p;
         }
+    } else if (type == MP_MSG_LINK) {
+        uint8_t id = mp_get_u8(r);
+        size_t size = (size_t)(r->end - r->p);
+        ok = !r->bad && id < MP_MAX_PLAYERS && size > 0 && size <= MP_LINK_MAX;
+        if (ok && s_players[id].online && !link_put(&s_link_in, id, r->p, size)) {
+            pc_warn("mp: message from player %d lost", id);   /* the game is not running */
+        }
     }
     SDL_UnlockMutex(s_lock);
     return ok;
+}
+
+static bool send_links(MpSocket s) {
+    for (;;) {
+        uint8_t targets, data[MP_LINK_MAX];
+        SDL_LockMutex(s_lock);
+        int size = link_take(&s_link_out, &targets, data);
+        SDL_UnlockMutex(s_lock);
+        if (size < 0) {
+            return true;
+        }
+        MpWriter w;
+        mp_msg_begin(&w, MP_MSG_LINK);
+        mp_put_u8(&w, targets);
+        mp_put_bytes(&w, data, (size_t)size);
+        if (!send_all(s, &w)) {
+            return false;
+        }
+    }
 }
 
 static bool send_positions(MpSocket s) {
@@ -329,11 +387,11 @@ static void talk(MpSocket s, char *why, size_t why_cap) {
                 return;
             }
         }
-        if (expected == 0 && !send_positions(s)) {
+        if (expected == 0 && !(send_positions(s) && send_links(s))) {
             snprintf(why, why_cap, "Connection lost.");
             return;
         }
-        if (wait_socket(s, false, expected == 0 ? 4 : 20) == 0) {
+        if (wait_socket(s, false, expected == 0 ? 2 : 20) == 0) {
             continue;
         }
         int n = (int)recv(s, (char *)in + in_len, (int)(sizeof in - in_len), 0);
@@ -518,6 +576,28 @@ void mp_client_check_field(void) {
         MpPosition p = { .map = MP_NOWHERE };
         mp_client_send_position(&p);
     }
+}
+
+bool mp_client_send_link(uint8_t targets, const void *data, size_t size) {
+    if (s_lock == NULL || targets == 0) {
+        return false;
+    }
+    SDL_LockMutex(s_lock);
+    bool ok = s_state == MP_ONLINE && link_put(&s_link_out, targets, data, size);
+    SDL_UnlockMutex(s_lock);
+    return ok;
+}
+
+int mp_client_next_link(int *from, uint8_t out[MP_CLIENT_LINK_MAX]) {
+    if (s_lock == NULL) {
+        return -1;
+    }
+    uint8_t who = 0;
+    SDL_LockMutex(s_lock);
+    int size = link_take(&s_link_in, &who, out);
+    SDL_UnlockMutex(s_lock);
+    *from = who;
+    return size;
 }
 
 bool mp_client_next_position(int id, MpPosition *out) {
