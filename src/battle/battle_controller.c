@@ -1177,6 +1177,9 @@ void BattleController_EmitBlankMessage(BattleSystem *battleSystem) {
 
 void BattleController_EmitCommandComplete(BattleSystem *battleSystem, int battlerId, int command) {
     BattleControllerPacketCommandComplete packet;
+#ifdef PLATFORM_PC
+    battleSystem->pcCommandsRunning--;
+#endif
     packet.command = command;
     packet.netId = Comm_GetLocalNetId();
     BattleController_EmitPacket(battleSystem, BATTLE_PACKET_COMMAND_COMPLETE, battlerId, &packet, sizeof(packet));
@@ -1196,6 +1199,9 @@ BOOL BattleController_RecvLinkData(BattleSystem *battleSystem, u8 *data) {
     } else if (direction == BATTLE_PACKET_COMMAND) {
         if (battleSystem->opponentData[battlerId]->commandReceived == 0) {
             battleSystem->opponentData[battlerId]->commandReceived = 1;
+#ifdef PLATFORM_PC
+            battleSystem->pcCommandsRunning++;
+#endif
             for (i = 0; i < size; i++) {
                 battleSystem->opponentData[battlerId]->unk8C[8 + i] = data[4 + i];
             }

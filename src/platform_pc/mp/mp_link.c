@@ -7,6 +7,7 @@
  *   ANSWER  session, 1 yes / 0 no         also sent to leave before START
  *   CANCEL  session                       never mind
  *   START   session, activity, count, player id of each AID, extra
+ *   LEAVE   session                       the link could not be made
  *   RADIO   session, a packet of nitro/wm_pc.c
  * The one who invites leads: it is player 0 of the session, the parent of the
  * game's wireless link.
@@ -57,7 +58,7 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { K_INVITE = 1, K_ANSWER, K_CANCEL, K_START, K_RADIO };
+enum { K_INVITE = 1, K_ANSWER, K_CANCEL, K_START, K_LEAVE, K_RADIO };
 
 typedef enum {
     ACT_TRADE,
@@ -205,11 +206,16 @@ static void StartAsLeader(const u8 *players, int count, const void *extra, int e
 }
 
 static void MemberLost(int aid) {
-    if (!sSession.lost) {
-        pc_log("mp: %s left the session", Name(sSession.player[aid]));
+    if (sSession.lost) {
+        return;
     }
+    pc_log("mp: %s left the session", Name(sSession.player[aid]));
     sSession.lost = TRUE;
-    pc_wm_player_left(aid);
+    if (sSession.activity == ACT_TRADE) {
+        pc_wm_player_left(aid);
+    } else {
+        pc_wm_silence();   /* the battle ends by itself: see pc_mp_link_lost */
+    }
 }
 
 static int AidOf(int player) {
@@ -275,6 +281,11 @@ static void OnMessage(int from, const u8 *message, int size) {
         break;
     case K_START:
         OnStart(from, session, data, size);
+        break;
+    case K_LEAVE:
+        if (sSession.active && sSession.id == session && AidOf(from) >= 0) {
+            MemberLost(AidOf(from));
+        }
         break;
     case K_RADIO:
         if (sSession.active && sSession.id == session && AidOf(from) >= 0) {
@@ -446,6 +457,7 @@ static BOOL Task_Link(TaskManager *taskManager) {
     if (link->step < 6 && (sSession.lost || ++link->frames > CONNECT_TIME)) {
         pc_log("mp: link failed at step %d", link->step);
         *link->ok = FALSE;
+        Send(OnlineMask(), K_LEAVE, sSession.id, NULL, 0);   /* only the members listen */
         CommState_SetErrorWatch(FALSE, FALSE);
         CommState_RequestShutdown();
         link->step = 7;

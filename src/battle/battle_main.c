@@ -73,6 +73,9 @@
 #include "ui_util.h"
 #include "vram_transfer_manager.h"
 #include "wireless_status_icon.h"
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_link.h"
+#endif
 
 static BOOL Battle_IsLeagueTrainerClass(int trainerClass);
 static GF3DVramMan *Battle_Create3DVramMan(void);
@@ -344,12 +347,45 @@ void Battle_BattleInit(OverlayManager *manager) {
     }
 }
 
+#ifdef PLATFORM_PC
+// Another player is gone: the battle ends once everything that was on its way is shown and our player chose what the
+// menu on screen asks for, so that nothing of the battle is still running.
+static BOOL Battle_EndLostLinkBattle(BattleSystem *battleSystem) {
+    if (!pc_mp_link_lost()) {
+        return FALSE;
+    }
+    if (battleSystem->pcCommandsRunning > 0 || *BattleSystem_GetRecvBufferReadPos(battleSystem) != *BattleSystem_GetRecvBufferWritePos(battleSystem)) {
+        battleSystem->pcLostTimer = 0;
+        return FALSE;
+    }
+    if (++battleSystem->pcLostTimer < 30) {
+        return FALSE;
+    }
+    if (battleSystem->waitingIcon != NULL) {
+        WaitingIcon_DeleteWithoutRestore(battleSystem->waitingIcon);
+        battleSystem->waitingIcon = NULL;
+    }
+    BattleSystem_SetLinkSendState(battleSystem, 255);
+    BattleSystem_SetLinkRecvState(battleSystem, 255);
+    battleSystem->battleOutcomeFlag = BATTLE_OUTCOME_NONE;
+    battleSystem->battleFinished = TRUE;
+    return TRUE;
+}
+#endif
+
 BOOL Battle_BattleMain(OverlayManager *man) {
     BattleSystem *battleSystem = OverlayManager_GetData(man);
     int i;
 
     if ((battleSystem->battleType & BATTLE_TYPE_LINK) && !(battleSystem->battleSpecial & BATTLE_SPECIAL_RECORDING)) {
+#ifdef PLATFORM_PC
+        if (Battle_EndLostLinkBattle(battleSystem)) {
+            return TRUE;
+        }
+        if (battleSystem->isServer && !pc_mp_link_lost()) {
+#else
         if (battleSystem->isServer) {
+#endif
             BattleContext_Main(battleSystem, battleSystem->ctx);
         }
         for (i = 0; i < battleSystem->maxBattlers; i++) {
@@ -1402,6 +1438,11 @@ BOOL Battle_LinkMain(OverlayManager *man) {
 void Battle_LinkExit(OverlayManager *man) {
     BattleLinkWork *work = OverlayManager_GetData(man);
 
+#ifdef PLATFORM_PC
+    if (work->state != LINK_STATE_FINISH) {
+        WaitingIcon_DeleteWithoutRestore(work->waitingIcon); // left early: another player is gone
+    }
+#endif
     Main_SetVBlankIntrCB(NULL, NULL);
     SetMasterBrightnessByColor(PM_LCD_TOP, 0);
     PaletteData_FreeBuffers(work->palette, PLTTBUF_MAIN_BG);
@@ -1543,6 +1584,11 @@ BOOL Battle_EndInit(OverlayManager *man) {
     if (!(setup->battleType & BATTLE_TYPE_LINK) || (setup->battleSpecial & BATTLE_SPECIAL_RECORDING) || (setup->battleType & BATTLE_TYPE_FRONTIER)) {
         return FALSE;
     }
+#ifdef PLATFORM_PC
+    if (pc_mp_link_lost()) {
+        return FALSE; // no winner to show
+    }
+#endif
     netId = (u8)Comm_GetLocalNetId();
     HandleLoadOverlay(FS_OVERLAY_ID(OVY_5), OVY_LOAD_ASYNC);
     args = Heap_Alloc(HEAP_ID_BATTLE, sizeof(LinkBattleScreenArgs));

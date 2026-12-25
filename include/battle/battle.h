@@ -642,6 +642,10 @@ struct BattleSystem {
     u8 chatotVoiceParam[4];
     Pokemon *bugContestCaughtMon;
     u8 followMonSlot[4];
+#ifdef PLATFORM_PC
+    int pcCommandsRunning; // link battle: commands received and not complete yet
+    int pcLostTimer;
+#endif
 };
 
 struct GetterWork {

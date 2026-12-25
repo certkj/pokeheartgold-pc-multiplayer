@@ -16,6 +16,9 @@
 #include "comm_state.h"
 #include "evolution_scene.h"
 #include "vram_transfer_manager.h"
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_link.h"
+#endif
 
 FS_EXTERN_OVERLAY(OVY_5);
 FS_EXTERN_OVERLAY(OVY_6);
@@ -68,6 +71,16 @@ BOOL Battle_Run(OverlayManager *man, int *state) {
         *state = BSTATE_LINK_MAIN;
         break;
     case BSTATE_LINK_MAIN:
+#ifdef PLATFORM_PC
+        if (pc_mp_link_lost()) {
+            Battle_LinkExit(man);
+            Heap_Destroy(HEAP_ID_BATTLE);
+            Sound_SetSelectSEMuted(0);
+            setup->winFlag = BATTLE_OUTCOME_NONE;
+            *state = BSTATE_EXIT;
+            break;
+        }
+#endif
         if (Battle_LinkMain(man) == TRUE) {
             Battle_LinkExit(man);
             *state = BSTATE_PARTY_PREVIEW_INIT;
@@ -100,7 +113,11 @@ BOOL Battle_Run(OverlayManager *man, int *state) {
         }
         break;
     case BSTATE_SYNC:
+#ifdef PLATFORM_PC
+        if (LinkSync_IsSynced(0x3D) || pc_mp_link_lost()) {
+#else
         if (LinkSync_IsSynced(0x3D)) {
+#endif
             *state = BSTATE_BATTLE_INIT;
         }
         break;

@@ -273,6 +273,16 @@ void pc_wm_receive(int aid, const uint8_t *packet, size_t size) {
     memcpy(s_radio.in[i].data, packet + 1, size - 1);
 }
 
+static void send_nothing(uint8_t aids, const uint8_t *packet, size_t size) {
+    (void)aids, (void)packet, (void)size;
+}
+
+void pc_wm_silence(void) {
+    s_radio.send = send_nothing;
+    s_radio.in_count = 0;
+    s_radio.lost = 0xFF;
+}
+
 void pc_wm_player_left(int aid) {
     static const u8 drop[1] = { RADIO_DROP };
     pc_wm_receive(aid, drop, sizeof drop);

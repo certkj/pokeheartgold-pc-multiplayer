@@ -65,6 +65,8 @@ void pc_wm_session_start(int aid, PcWmSend send);
 void pc_wm_session_end(void);
 void pc_wm_receive(int aid, const uint8_t *packet, size_t size);
 void pc_wm_player_left(int aid);
+/* Nothing goes out or comes in any more, without telling the game. */
+void pc_wm_silence(void);
 void pc_wm_vblank(void);
 void pc_wm_reset(void);
 
