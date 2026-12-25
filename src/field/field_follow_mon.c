@@ -183,7 +183,11 @@ fx32 FollowMon_GetHopHeight(LocalMapObject *object) {
 
 BOOL MapObject_IsShinyPokemon(LocalMapObject *object) {
     u32 id = MapObject_GetID(object);
+#ifdef PLATFORM_PC
+    if (id != obj_partner_poke && id != obj_daycare_poke_1 && id != obj_daycare_poke_2 && !MapObject_IsRemotePlayer(object)) {
+#else
     if (id != obj_partner_poke && id != obj_daycare_poke_1 && id != obj_daycare_poke_2) {
+#endif
         return FALSE;
     }
     return MapObject_GetParam(object, FOLLOW_MON_PARAM_FLAGS) & 1;
@@ -359,7 +363,11 @@ void FollowMonBillboard_SetResource(BOOL alternate, LocalMapObject *object, Bill
     MapObjectRender_GetBillboardResource(manager, spriteId, &resource);
     {
         u32 id = MapObject_GetID(object);
+#ifdef PLATFORM_PC
+        if (id != obj_partner_poke && id != obj_daycare_poke_1 && id != obj_daycare_poke_2 && !MapObject_IsRemotePlayer(object)) {
+#else
         if (id != obj_partner_poke && id != obj_daycare_poke_1 && id != obj_daycare_poke_2) {
+#endif
             return;
         }
         FollowMonBillboard_InitSequence(alternate, object, billboard, &resource);

@@ -254,7 +254,7 @@ void MapObjectRender_Init(MapObjectRender *render, MapObjectManager *manager, u3
     render->manager = manager;
     MapObjectRender_CreateBillboards(render, count);
     MapObjectRender_CreateQueue(render, count, loadsPerFrame);
-    MapObjectRender_CreateResourceBanks(render, 8, 4, 8, 4, textureCount, residentTextureCount);
+    MapObjectRender_CreateResourceBanks(render, MAP_OBJECT_RENDER_MODELS, 4, MAP_OBJECT_RENDER_SEQUENCES, 4, textureCount, residentTextureCount);
     MapObjectRender_InitResourceSlots(render, count);
     MapObjectRender_LoadResidentResources(render, textureIds, gResidentBillboardModelIds, gResidentBillboardSequenceIds);
 }
@@ -647,7 +647,7 @@ static BOOL IdList_Remove(u32 *ids, u32 old, u32 value, u32 count) {
 }
 
 static void MapObjectRender_ClearModelIds(MapObjectRender *render) {
-    IdList_Fill(MapObjectRender_GetModelIds(render), BILLBOARD_ID_NONE, 8);
+    IdList_Fill(MapObjectRender_GetModelIds(render), BILLBOARD_ID_NONE, MAP_OBJECT_RENDER_MODELS);
 }
 
 static void MapObjectRender_AddResidentModelId(MapObjectRender *render, u32 id) {
@@ -704,7 +704,7 @@ static void MapObjectRender_FreeUnusedModels(MapObjectManager *manager, MapObjec
 }
 
 static void MapObjectRender_ClearSequenceIds(MapObjectRender *render) {
-    IdList_Fill(MapObjectRender_GetSequenceIds(render), BILLBOARD_ID_NONE, 8);
+    IdList_Fill(MapObjectRender_GetSequenceIds(render), BILLBOARD_ID_NONE, MAP_OBJECT_RENDER_SEQUENCES);
 }
 
 static void MapObjectRender_AddResidentSequenceId(MapObjectRender *render, u32 id) {
@@ -761,7 +761,7 @@ static void MapObjectRender_FreeUnusedSequences(MapObjectManager *manager, MapOb
 }
 
 static void MapObjectRender_ClearTextureIds(MapObjectRender *render) {
-    IdList_Fill(MapObjectRender_GetTextureIds(render), MAP_OBJECT_GFX_ID_INVALID, 32);
+    IdList_Fill(MapObjectRender_GetTextureIds(render), MAP_OBJECT_GFX_ID_INVALID, MAP_OBJECT_RENDER_TEXTURES);
 }
 
 static void MapObjectRender_AddResidentTextureId(MapObjectRender *render, u32 id) {

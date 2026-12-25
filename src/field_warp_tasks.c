@@ -273,6 +273,12 @@ void FieldSystem_InitMapOnEnter(FieldSystem *fieldSystem, BOOL isConnection) {
     ClearFlag99A(Save_VarsFlags_Get(fieldSystem->saveData));
 }
 
+#ifdef PLATFORM_PC
+#define MAP_OBJECT_COUNT (64 + 8) // room for the other players and their Pokemon (never saved)
+#else
+#define MAP_OBJECT_COUNT 64
+#endif
+
 static void FieldSystem_CreatePlayerAndMapObjects(FieldSystem *fieldSystem) {
     u32 gender;
     struct PlayerSaveData *playerSaveData;
@@ -281,7 +287,7 @@ static void FieldSystem_CreatePlayerAndMapObjects(FieldSystem *fieldSystem) {
         playerSaveData = LocalFieldData_GetPlayer(Save_LocalFieldData_Get(fieldSystem->saveData));
         fieldSystem->playerAvatar = PlayerAvatar_CreateWithParams(fieldSystem->mapObjectManager, fieldSystem->location->x, fieldSystem->location->y, fieldSystem->location->direction, playerSaveData->state, gender, 2, playerSaveData);
     } else {
-        fieldSystem->mapObjectManager = MapObjectManager_Init(fieldSystem, 64, 5);
+        fieldSystem->mapObjectManager = MapObjectManager_Init(fieldSystem, MAP_OBJECT_COUNT, 5);
         gender = PlayerProfile_GetTrainerGender(Save_PlayerData_GetProfile(fieldSystem->saveData));
         playerSaveData = LocalFieldData_GetPlayer(Save_LocalFieldData_Get(fieldSystem->saveData));
         fieldSystem->playerAvatar = PlayerAvatar_CreateWithParams(fieldSystem->mapObjectManager, fieldSystem->location->x, fieldSystem->location->y, fieldSystem->location->direction, playerSaveData->state, gender, 2, playerSaveData);
@@ -306,7 +312,7 @@ static void FieldSystem_RestorePlayerAndMapObjects(FieldSystem *fieldSystem) {
     u32 gender;
     struct PlayerSaveData *playerSaveData;
 
-    fieldSystem->mapObjectManager = MapObjectManager_Init(fieldSystem, 64, 5);
+    fieldSystem->mapObjectManager = MapObjectManager_Init(fieldSystem, MAP_OBJECT_COUNT, 5);
     FieldSystem_RestoreMapObjectsFromSave(fieldSystem);
     playerSaveData = LocalFieldData_GetPlayer(Save_LocalFieldData_Get(fieldSystem->saveData));
     gender = PlayerProfile_GetTrainerGender(Save_PlayerData_GetProfile(fieldSystem->saveData));

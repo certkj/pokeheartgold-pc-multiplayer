@@ -98,6 +98,43 @@ void mp_get_string(MpReader *r, char *dst, size_t cap) {
     dst[n] = '\0';
 }
 
+void mp_put_position(MpWriter *w, const MpPosition *p) {
+    mp_put_u16(w, p->map);
+    mp_put_u16(w, p->x);
+    mp_put_u16(w, p->z);
+    mp_put_u16(w, (uint16_t)p->y);
+    mp_put_u16(w, (uint16_t)((uint32_t)p->y >> 16));
+    mp_put_u8(w, p->dir);
+    mp_put_u8(w, p->move);
+    mp_put_u8(w, (uint8_t)((p->gender & 1) | p->state << 1));
+    mp_put_u16(w, p->monSpecies);
+    mp_put_u8(w, p->monForm);
+    mp_put_u8(w, (uint8_t)((p->monShiny & 1) | p->monGender << 1));
+    mp_put_u16(w, p->monX);
+    mp_put_u16(w, p->monZ);
+}
+
+void mp_get_position(MpReader *r, MpPosition *p) {
+    p->map = mp_get_u16(r);
+    p->x = mp_get_u16(r);
+    p->z = mp_get_u16(r);
+    uint32_t y = mp_get_u16(r);
+    y |= (uint32_t)mp_get_u16(r) << 16;
+    p->y = (int32_t)y;
+    p->dir = mp_get_u8(r);
+    p->move = mp_get_u8(r);
+    uint8_t look = mp_get_u8(r);
+    p->gender = look & 1;
+    p->state = look >> 1;
+    p->monSpecies = mp_get_u16(r);
+    p->monForm = mp_get_u8(r);
+    look = mp_get_u8(r);
+    p->monShiny = look & 1;
+    p->monGender = look >> 1;
+    p->monX = mp_get_u16(r);
+    p->monZ = mp_get_u16(r);
+}
+
 int mp_parse(const uint8_t *buf, size_t len, uint8_t *type, MpReader *body, size_t *total) {
     if (len < 2) {
         return 0;

@@ -42,7 +42,7 @@ struct MapObjectManager { // declared field_system.h
     // 0x10C bytes on the DS, larger with 64-bit pointers (checked in
     // map_object_render.c).
     u32 render __attribute__((aligned(8)));
-    u8 unk1C[0x108 + 0x40];
+    u8 unk1C[0x108 + 0x40 + 0x50];
 #else
     u32 render;
     u8 unk1C[0x108];
@@ -159,6 +159,17 @@ typedef enum MapObjectFlagBits {
 } MapObjectFlagBits;
 
 #define MAP_OBJECT_GFX_ID_INVALID 0xFFFF
+
+#ifdef PLATFORM_PC
+// Online multiplayer (src/platform_pc/mp/mp_field.c): the other players and
+// their Pokemon are map objects with these ids, one per player. They are only
+// a picture: nothing collides with them or talks to them, and they are not saved.
+#define PC_REMOTE_PLAYER_ID 200
+#define PC_REMOTE_MON_ID    204
+static inline BOOL MapObject_IsRemotePlayer(const LocalMapObject *object) {
+    return object->id >= PC_REMOTE_PLAYER_ID && object->id < PC_REMOTE_MON_ID + 4;
+}
+#endif
 
 typedef struct MapObjectInitArgs {
     u32 mapNo;

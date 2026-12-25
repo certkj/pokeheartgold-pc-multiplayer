@@ -17,7 +17,11 @@ BOOL MapObject_IsTileOccupiedInLink(LocalMapObject *self, int x, int y, int z) {
     u32 count = MapObjectManager_GetObjectCount(manager);
 
     do {
+#ifdef PLATFORM_PC
+        if (object != self && MapObject_GetFlagsBitsMask(object, MAPOBJECTFLAG_ACTIVE) != 0 && MapObject_GetFlagsBitsMask(object, MAPOBJECTFLAG_UNK18) == 0 && !MapObject_IsRemotePlayer(object)) {
+#else
         if (object != self && MapObject_GetFlagsBitsMask(object, MAPOBJECTFLAG_ACTIVE) != 0 && MapObject_GetFlagsBitsMask(object, MAPOBJECTFLAG_UNK18) == 0) {
+#endif
             int objectX = MapObject_GetXCoord(object);
             int objectZ = MapObject_GetZCoord(object);
             if (objectX == x && objectZ == z) {
@@ -55,7 +59,11 @@ BOOL MapObject_IsTileOccupied(LocalMapObject *self, int x, int y, int z) {
     u32 count = MapObjectManager_GetObjectCount(manager);
 
     do {
+#ifdef PLATFORM_PC
+        if (object != self && MapObject_GetFlagsBitsMask(object, MAPOBJECTFLAG_ACTIVE) != 0 && !MapObject_IsRemotePlayer(object)) {
+#else
         if (object != self && MapObject_GetFlagsBitsMask(object, MAPOBJECTFLAG_ACTIVE) != 0) {
+#endif
             objectX = MapObject_GetXCoord(object);
             objectZ = MapObject_GetZCoord(object);
             if (objectX == x && objectZ == z) {

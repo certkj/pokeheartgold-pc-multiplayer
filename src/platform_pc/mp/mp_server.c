@@ -30,6 +30,8 @@ typedef struct {
     uint8_t  nonce[MP_HASH_SIZE];
     uint64_t deadline;       /* logging in or closing: dropped at this time */
     uint64_t last_received, last_ping;
+    bool     has_position;   /* `position` holds the last one it sent */
+    MpPosition position;
     size_t   in_len, out_len;
     uint8_t  in[2 + MP_MAX_MESSAGE];
     uint8_t  out[16 * 1024];
@@ -127,6 +129,12 @@ static bool id_taken(uint8_t id) {
     return false;
 }
 
+static void position_message(MpWriter *w, const Connection *from) {
+    mp_msg_begin(w, MP_MSG_POSITION);
+    mp_put_u8(w, from->id);
+    mp_put_position(w, &from->position);
+}
+
 static void on_join(Connection *c, MpReader *r) {
     char magic[4], version[MP_VERSION_MAX + 1], name[MP_NAME_MAX + 1];
     uint8_t proof[MP_HASH_SIZE], expected[MP_HASH_SIZE];
@@ -194,6 +202,12 @@ static void on_join(Connection *c, MpReader *r) {
         }
     }
     send_msg(c, &w);
+    for (int i = 0; i < MAX_CONNECTIONS; i++) {
+        if (s_conn[i].used && s_conn[i].joined && s_conn[i].has_position) {
+            position_message(&w, &s_conn[i]);
+            send_msg(c, &w);
+        }
+    }
     mp_msg_begin(&w, MP_MSG_JOINED);
     mp_put_u8(&w, c->id);
     mp_put_string(&w, c->name);
@@ -230,8 +244,18 @@ static void on_readable(Connection *c) {
                 return;
             }
             on_join(c, &body);
+        } else if (type == MP_MSG_POSITION) {
+            mp_get_position(&body, &c->position);
+            if (body.bad) {
+                drop(c, "invalid data");
+                return;
+            }
+            c->has_position = true;
+            MpWriter w;
+            position_message(&w, c);
+            send_to_others(c, &w);
         }
-        /* joined: PING only proves that the player is there (last_received) */
+        /* PING only proves that the player is there (last_received) */
     }
     if (c->closing) {
         used = c->in_len;   /* nothing more to hear from it */

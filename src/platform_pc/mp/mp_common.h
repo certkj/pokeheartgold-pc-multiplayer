@@ -14,6 +14,10 @@
  *                  or REJECT   u8 reason (MP_REJECT_*), string detail; then closes
  *   server -> client  JOINED   u8 id, string name   (another player)
  *   server -> client  LEFT     u8 id
+ *   client -> server  POSITION an MpPosition (mp_put_position): at every step, turn
+ *                              or change of look
+ *   server -> client  POSITION u8 id, the same; a new player also gets the last one
+ *                              of everybody
  *   both ways         PING     empty, every MP_PING_MS; a side that hears nothing
  *                              for MP_TIMEOUT_MS drops the connection
  *
@@ -26,6 +30,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#include "mp_position.h"
 
 #if defined(_WIN32)
 #include <winsock2.h>
@@ -45,7 +51,7 @@ typedef int MpSocket;
 #endif
 
 #define MP_MAGIC        "HGMP"
-#define MP_PROTOCOL     1        /* bump when the messages below change */
+#define MP_PROTOCOL     2        /* bump when the messages below change */
 #define MP_DEFAULT_PORT 7820
 #define MP_MAX_PLAYERS  4
 #define MP_NAME_MAX     16       /* characters, terminator not included */
@@ -58,7 +64,7 @@ typedef int MpSocket;
 
 enum {
     MP_MSG_HELLO = 1, MP_MSG_JOIN, MP_MSG_WELCOME, MP_MSG_REJECT,
-    MP_MSG_JOINED, MP_MSG_LEFT, MP_MSG_PING,
+    MP_MSG_JOINED, MP_MSG_LEFT, MP_MSG_PING, MP_MSG_POSITION,
 };
 enum {
     MP_REJECT_PROTOCOL = 1,   /* the server speaks another MP_PROTOCOL */
@@ -94,6 +100,9 @@ uint16_t mp_get_u16(MpReader *r);
 void     mp_get_bytes(MpReader *r, void *dst, size_t n);
 /* Always terminated; characters outside printable ASCII become '?'. */
 void     mp_get_string(MpReader *r, char *dst, size_t cap);
+
+void     mp_put_position(MpWriter *w, const MpPosition *p);
+void     mp_get_position(MpReader *r, MpPosition *p);
 
 /* First complete message of buf[0..len): 1 and its type / body / total size,
  * 0 if more bytes are needed, -1 if the stream is not valid. */

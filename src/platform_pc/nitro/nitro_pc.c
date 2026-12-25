@@ -29,6 +29,7 @@ __attribute__((weak)) void pc_test_warp(u32 mapId, u32 x, u32 z);
 __attribute__((weak)) void pc_test_trainer_battle(u32 trainerId);
 __attribute__((weak)) void pc_test_egg_ready(void);
 __attribute__((weak)) void pc_test_give_item(u16 item, u16 qty);
+__attribute__((weak)) void pc_test_give_mon(u16 species, u8 level, BOOL shiny);
 __attribute__((weak)) void pc_test_set_badges(int n);
 __attribute__((weak)) void pc_test_set_move(int slot, u16 move);
 int gPcHeapCheck = -1;   /* PHG_HEAPCHECK: -1 unread, 0 off, 1 on, 2 reported */
@@ -341,6 +342,7 @@ void pc_nitro_set_window(BOOL has_window) {
  *   PHG_TEST_POS=N           log the map and player tile every N frames
  *   PHG_TEST_MAP=N[,M]       ASCII map around the player at those frames
  *   PHG_TEST_WARP=MAP:X:Z[:N]  warp there (not before frame N)
+ *   PHG_TEST_GIVE_MON=SPECIES:LEVEL[:1],...  Pokemon added to the party (1: shiny)
  *   PHG_TEST_GIVE_ITEMS=ID[:Q],...  items added to the bag; PHG_TEST_EGG_READY=1
  *   PHG_TEST_HOUR=H (rtc_nitro_pc.c), PHG_TEST_BADGES=N, PHG_TEST_MOVES=SLOT:MOVE,...
  *   PHG_TEST_PARTY_LEVEL=N[+]  party set to level N ("+": 1 exp point
@@ -504,7 +506,7 @@ void pc_nitro_vblank(void) {
         /* PHG_TEST_GIVE_ITEMS=ID[:QTY][,...]: bag items, once the field is idle. */
         static int give_state = -1;
         if (give_state < 0) {
-            give_state = getenv("PHG_TEST_GIVE_ITEMS") != NULL || getenv("PHG_TEST_BADGES") != NULL
+            give_state = getenv("PHG_TEST_GIVE_ITEMS") != NULL || getenv("PHG_TEST_GIVE_MON") != NULL || getenv("PHG_TEST_BADGES") != NULL
                       || getenv("PHG_TEST_MOVES") != NULL;
         }
         if (give_state == 1 && pc_test_field_idle != NULL && pc_test_field_idle() && pc_test_give_item != NULL) {
@@ -519,6 +521,14 @@ void pc_nitro_vblank(void) {
                 g = *next == ',' ? next + 1 : NULL;
             }
             give_state = 0;
+            const char *p = getenv("PHG_TEST_GIVE_MON");
+            while (p != NULL && *p != '\0' && pc_test_give_mon != NULL) {
+                unsigned species = 0, level = 5, shiny = 0;
+                sscanf(p, "%u:%u:%u", &species, &level, &shiny);
+                pc_test_give_mon((u16)species, (u8)level, shiny != 0);
+                p = strchr(p, ',');
+                p = p != NULL ? p + 1 : NULL;
+            }
             if (getenv("PHG_TEST_BADGES") != NULL && pc_test_set_badges != NULL) {
                 pc_test_set_badges(atoi(getenv("PHG_TEST_BADGES")));
             }

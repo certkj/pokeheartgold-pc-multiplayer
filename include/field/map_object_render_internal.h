@@ -16,6 +16,16 @@
 // The id lists hold the resident ids first (loaded at init, kept) and the dynamic ids after them (loaded on
 // demand, released when no map object uses them any more). Free entries are BILLBOARD_ID_NONE (models, sequences)
 // or MAP_OBJECT_GFX_ID_INVALID (textures, by sprite id).
+#ifdef PLATFORM_PC // more, for the sprites of the other players and their Pokemon
+#define MAP_OBJECT_RENDER_MODELS    12
+#define MAP_OBJECT_RENDER_SEQUENCES 12
+#define MAP_OBJECT_RENDER_TEXTURES  44
+#else
+#define MAP_OBJECT_RENDER_MODELS    8
+#define MAP_OBJECT_RENDER_SEQUENCES 8
+#define MAP_OBJECT_RENDER_TEXTURES  32
+#endif
+
 struct MapObjectRender {
     u32 unused00;
     u32 objectCount;
@@ -25,9 +35,9 @@ struct MapObjectRender {
     u32 dynamicSequenceCount;
     u32 residentTextureCount;
     u32 dynamicTextureCount;
-    u32 modelIds[8];
-    u32 sequenceIds[8];
-    u32 textureIds[32];
+    u32 modelIds[MAP_OBJECT_RENDER_MODELS];
+    u32 sequenceIds[MAP_OBJECT_RENDER_SEQUENCES];
+    u32 textureIds[MAP_OBJECT_RENDER_TEXTURES];
     Billboard *billboards;
     BillboardResource *resources;
     void *unk_E8;

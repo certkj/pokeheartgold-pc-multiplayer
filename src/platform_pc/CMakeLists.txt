@@ -203,6 +203,7 @@ file(GLOB PHG_ASM_DATA_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/gen
 file(GLOB PHG_STUB_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/generated/stubs/*.c)
 add_executable(pokeheartgold
     game_main_pc.c
+    mp/mp_field.c
     ${PHG_GAME_SOURCES}
     ${PHG_ASM_DATA_SOURCES}
     ${PHG_STUB_SOURCES}

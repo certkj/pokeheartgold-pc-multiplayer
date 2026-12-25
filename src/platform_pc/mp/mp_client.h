@@ -12,13 +12,16 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "mp_position.h"
+
 #define MP_CLIENT_PLAYERS 4   /* = MP_MAX_PLAYERS (mp_common.h, checked in mp_client.c) */
 
 typedef enum { MP_OFFLINE, MP_CONNECTING, MP_ONLINE } MpState;
 
 typedef struct {
-    bool online;
-    char name[17];
+    bool     online;
+    uint32_t serial;         /* changes when the id is given to another player */
+    char     name[17];
 } MpPlayer;
 
 typedef enum {
@@ -42,6 +45,20 @@ MpState     mp_client_state(void);
 bool        mp_client_poll(MpEvent *ev);
 /* Copies who is online, indexed by player id; returns our own id. */
 int         mp_client_players(MpPlayer out[MP_CLIENT_PLAYERS]);
+
+/* Our position, sent in order. wants_position: nobody has a valid one of us
+ * yet (just connected, or back from the title screen). field_running: the
+ * overworld is loaded, even behind a menu or a battle; when it no longer says
+ * so for a moment, the others are told that we are nowhere. */
+bool        mp_client_wants_position(void);
+void        mp_client_send_position(const MpPosition *p);
+void        mp_client_field_running(void);
+void        mp_client_check_field(void);
+/* The next position heard from player `id`, oldest first; false if none. */
+bool        mp_client_next_position(int id, MpPosition *out);
+/* The latest one, taken already or not (the game forgets it in a soft reset). */
+bool        mp_client_last_position(int id, MpPosition *out);
+
 /* The version the players must share, e.g. "HeartGold-1a2b3c4d5e6f". */
 const char *mp_client_version(void);
 

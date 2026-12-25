@@ -397,6 +397,11 @@ void FieldSystem_SyncMapObjectsToSaveEx(FieldSystem *fieldSystem, MapObjectManag
     LocalMapObject *object;
 
     while (MapObjectManager_GetNextObjectWithFlagFromIndex(manager, &object, &index, MAPOBJECTFLAG_ACTIVE)) { // MapObjectManager_GetNextActiveObject? this is an iterator however
+#ifdef PLATFORM_PC
+        if (MapObject_IsRemotePlayer(object)) {
+            continue;
+        }
+#endif
         SavedMapObject_InitFromLocalMapObject(fieldSystem, object, savedObjects);
 
         count--;
@@ -1957,7 +1962,11 @@ LocalMapObject *MapObjectManager_GetFirstObjectWithXAndZ(MapObjectManager *manag
     LocalMapObject *objects = MapObjectManager_GetObjects(manager);
 
     do {
+#ifdef PLATFORM_PC
+        if (MapObject_GetFlagsBitsMask(objects, MAPOBJECTFLAG_ACTIVE) != 0 && !MapObject_IsRemotePlayer(objects)) {
+#else
         if (MapObject_GetFlagsBitsMask(objects, MAPOBJECTFLAG_ACTIVE) != 0) {
+#endif
             if (checkPrevious && x == MapObject_GetPreviousXCoord(objects) && z == MapObject_GetPreviousZCoord(objects)) {
                 return objects;
             }

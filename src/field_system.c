@@ -144,6 +144,25 @@ void pc_test_give_item(u16 item, u16 qty) {
     pc_log("test: give item %u x%u -> %d", (unsigned)item, (unsigned)qty, ok);
 }
 
+// Test hook PHG_TEST_GIVE_MON=SPECIES:LEVEL[:SHINY][,...]: Pokemon added to the party.
+#include "constants/items.h"
+#include "script_pokemon_util.h"
+void pc_test_give_mon(u16 species, u8 level, BOOL shiny) {
+    if (sFieldSysPtr == NULL) {
+        return;
+    }
+    Party *party = SaveArray_Party_Get(sFieldSysPtr->saveData);
+    BOOL ok = GiveMon(HEAP_ID_FIELD2, sFieldSysPtr->saveData, species, level, 0, 0, ITEM_NONE, ITEM_POKE_BALL, 0);
+    if (ok && shiny) {
+        // its trainer's ID becomes the one that makes this personality shiny
+        Pokemon *mon = Party_GetMonByIndex(party, Party_GetCount(party) - 1);
+        u32 personality = GetMonData(mon, MON_DATA_PERSONALITY, NULL);
+        u32 otId = (personality ^ (personality >> 16)) & 0xFFFF;
+        SetMonData(mon, MON_DATA_OT_ID, &otId);
+    }
+    pc_log("test: give Pokemon %u level %u -> %d", (unsigned)species, (unsigned)level, ok);
+}
+
 // Test hooks PHG_TEST_BADGES=N (first N Johto badges) and
 // PHG_TEST_MOVES=SLOT:MOVE[,...] (move put in the first move slot, full PP).
 void pc_test_set_badges(int n) {
@@ -434,8 +453,15 @@ static void ppOverlayManager_RunFrame_DeleteIfFinished(OverlayManager **man) {
     }
 }
 
+#ifdef PLATFORM_PC
+void pc_mp_field_update(FieldSystem *fieldSystem); // src/platform_pc/mp/mp_field.c
+#endif
+
 static BOOL FieldSystem_Main(FieldSystem *fieldSystem) {
     FieldSystem_Control(fieldSystem);
+#ifdef PLATFORM_PC
+    pc_mp_field_update(fieldSystem);
+#endif
     if (FieldSystem_RunTaskFrame(fieldSystem) == TRUE) {
         if (fieldSystem->mapSystems) {
             FieldSystem_SendBottomScreenEvent(fieldSystem, 0, 0);

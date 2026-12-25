@@ -138,6 +138,9 @@ static LocalMapObject *IceBlock_FindObjectAt(MapObjectManager *manager, u32 x, u
     u32 count = MapObjectManager_GetObjectCount(manager);
     do {
         if (MapObject_GetFlagsBitsMask(object, MAPOBJECTFLAG_ACTIVE)
+#ifdef PLATFORM_PC
+            && !MapObject_IsRemotePlayer(object)
+#endif
             && !MapObject_GetFlagsBitsMask(object, MAPOBJECTFLAG_UNK18)) {
             u32 curX = MapObject_GetXCoord(object);
             u32 curZ = MapObject_GetZCoord(object);

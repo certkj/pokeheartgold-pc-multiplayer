@@ -1,11 +1,19 @@
 # Online multiplayer
 
-Work in progress. **Step 1 (this version)**: players connect to a server, and
-everybody sees who joins and leaves. Nothing else changes in the game yet:
-players do not see each other on the map.
+Work in progress. In this version players connect to a server and **see each
+other in the overworld**, with their following Pokemon: walking, running, on the
+bike, surfing, jumping ledges.
 
-Planned: seeing each other walk (with followers), trades and versus battles,
-co-op trainer battles, then 3 and 4 players.
+- You see each other on the same map, indoors too, and across the borders of
+  outdoor maps. Somebody on another map appears when you meet again.
+- You can walk through each other, and pressing A in front of somebody does
+  nothing yet.
+- During a battle, a menu or a dialogue, that player stands still for the others,
+  who play on as usual.
+- NPCs move on their own in each game, and each save has its own story.
+- Other players are never written to your save.
+
+Planned: trades and versus battles, then co-op trainer battles.
 
 ## Play
 
@@ -53,7 +61,7 @@ Windows asks whether the server may use the network: allow it.
 
 Another port: `address:port`, or `[address]:port` for IPv6.
 
-Everybody must run the **same version**, shown at the bottom of the F6 panel. It
+Everybody must run the **same version** (and a server of the same release), shown at the bottom of the F6 panel. It
 is computed from the C source code, so two people who built the same commit have
 the same one, and any change to the code gives a new one. The first player in
 decides which version the server accepts, until everybody has left. ROM language
@@ -73,7 +81,7 @@ pokeheartgold.exe --save red.bin  --name Red  --connect 127.0.0.1 --password tes
 pokeheartgold.exe --save blue.bin --name Blue --connect 127.0.0.1 --password test123
 ```
 
-`PHG_TEST_MP_VERSION=other` (environment) makes a game claim another version, to
+`PHG_TEST_MP_LOG=1` logs every step sent and shown. `PHG_TEST_MP_VERSION=other` (environment) makes a game claim another version, to
 see it refused.
 
 Automatic test, without a ROM: `ctest --test-dir build-clang -R mp_test --output-on-failure`
@@ -86,6 +94,8 @@ Automatic test, without a ROM: `ctest --test-dir build-clang -R mp_test --output
 | `mp_common.h`, `.c` | protocol (documented in the header), sockets, password proof; shared by both sides |
 | `mp_server.c` | the server: one thread, one `select()` loop |
 | `mp_client.h`, `.c` | the game's connection, in its own thread; the game reads events with `mp_client_poll()` |
+| `mp_position.h` | what is sent about a player: place, look, following Pokemon |
+| `mp_field.h`, `.c` | the other players as map objects of the game; called by `FieldSystem_Main()` |
 | `mp_ui.h`, `.c` | messages and F6 panel, drawn over the top screen in `pc_gfx_present()` |
 
 `MP_PROTOCOL` must be raised whenever a message changes.

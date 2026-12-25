@@ -15,6 +15,8 @@ _Static_assert(MP_CLIENT_PLAYERS == MP_MAX_PLAYERS && sizeof(((MpPlayer *)0)->na
 
 #define CONNECT_MS 8000   /* per address of the server */
 #define MAX_EVENTS 32
+#define MAX_QUEUE  64     /* positions waiting, each way */
+#define FIELD_MS   2000   /* overworld not running for this long: nowhere */
 
 /* Written by the game thread before the connection thread starts. */
 static char s_address[256], s_password[MP_PASSWORD_MAX + 1], s_name[MP_NAME_MAX + 1];
@@ -41,7 +43,49 @@ const char *mp_client_version(void) {
     return test != NULL && test[0] != '\0' ? test : k_version;
 }
 
+/* Positions in order; when full, the oldest one is lost. */
+typedef struct {
+    MpPosition item[MAX_QUEUE];
+    int first, count;
+} PositionQueue;
+
+static void queue_put(PositionQueue *q, const MpPosition *p) {
+    if (q->count == MAX_QUEUE) {
+        q->first = (q->first + 1) % MAX_QUEUE;
+        q->count--;
+    }
+    q->item[(q->first + q->count++) % MAX_QUEUE] = *p;
+}
+
+static bool queue_take(PositionQueue *q, MpPosition *p) {
+    if (q->count == 0) {
+        return false;
+    }
+    *p = q->item[q->first];
+    q->first = (q->first + 1) % MAX_QUEUE;
+    q->count--;
+    return true;
+}
+
+/* Under s_lock too. */
+static PositionQueue s_to_send, s_heard[MP_MAX_PLAYERS];
+static MpPosition s_last[MP_MAX_PLAYERS];   /* map MP_NOWHERE: none yet */
+static bool     s_position_known;    /* the server has a valid position of us */
+static uint32_t s_serial;
+
+/* Game thread only. */
+static uint64_t s_field_ms;
+
 /* --------------------------------------------------- connection thread */
+
+/* With s_lock held. */
+static void add_player(uint8_t id, const char *name) {
+    s_players[id].online = true;
+    s_players[id].serial = ++s_serial;
+    snprintf(s_players[id].name, sizeof s_players[id].name, "%s", name);
+    s_heard[id].count = 0;
+    s_last[id].map = MP_NOWHERE;
+}
 
 /* With s_lock held. */
 static void push_event(MpEventType type, uint8_t id, const char *text) {
@@ -207,13 +251,14 @@ static bool on_message(uint8_t type, MpReader *r) {
             mp_get_string(r, name, sizeof name);
             ok = !r->bad && id < MP_MAX_PLAYERS;
             if (ok) {
-                s_players[id].online = true;
-                memcpy(s_players[id].name, name, sizeof name);
+                add_player(id, name);
             }
         }
         ok = ok && s_my_id < MP_MAX_PLAYERS && s_players[s_my_id].online;
         if (ok) {
             s_state = MP_ONLINE;
+            s_to_send.count = 0;
+            s_position_known = false;
             push_event(MP_EVENT_CONNECTED, (uint8_t)s_my_id, s_players[s_my_id].name);
         }
     } else if (type == MP_MSG_JOINED) {
@@ -221,8 +266,7 @@ static bool on_message(uint8_t type, MpReader *r) {
         mp_get_string(r, name, sizeof name);
         ok = !r->bad && id < MP_MAX_PLAYERS;
         if (ok) {
-            s_players[id].online = true;
-            memcpy(s_players[id].name, name, sizeof name);
+            add_player(id, name);
             push_event(MP_EVENT_JOINED, id, name);
         }
     } else if (type == MP_MSG_LEFT) {
@@ -232,9 +276,36 @@ static bool on_message(uint8_t type, MpReader *r) {
             s_players[id].online = false;
             push_event(MP_EVENT_LEFT, id, s_players[id].name);
         }
+    } else if (type == MP_MSG_POSITION) {
+        uint8_t id = mp_get_u8(r);
+        MpPosition p;
+        mp_get_position(r, &p);
+        ok = !r->bad && id < MP_MAX_PLAYERS;
+        if (ok && s_players[id].online) {
+            queue_put(&s_heard[id], &p);
+            s_last[id] = p;
+        }
     }
     SDL_UnlockMutex(s_lock);
     return ok;
+}
+
+static bool send_positions(MpSocket s) {
+    for (;;) {
+        MpPosition p;
+        SDL_LockMutex(s_lock);
+        bool any = queue_take(&s_to_send, &p);
+        SDL_UnlockMutex(s_lock);
+        if (!any) {
+            return true;
+        }
+        MpWriter w;
+        mp_msg_begin(&w, MP_MSG_POSITION);
+        mp_put_position(&w, &p);
+        if (!send_all(s, &w)) {
+            return false;
+        }
+    }
 }
 
 /* From the open socket to the end of the connection; `why` tells the player. */
@@ -258,7 +329,11 @@ static void talk(MpSocket s, char *why, size_t why_cap) {
                 return;
             }
         }
-        if (wait_socket(s, false, 20) == 0) {
+        if (expected == 0 && !send_positions(s)) {
+            snprintf(why, why_cap, "Connection lost.");
+            return;
+        }
+        if (wait_socket(s, false, expected == 0 ? 4 : 20) == 0) {
             continue;
         }
         int n = (int)recv(s, (char *)in + in_len, (int)(sizeof in - in_len), 0);
@@ -404,4 +479,64 @@ int mp_client_players(MpPlayer out[MP_CLIENT_PLAYERS]) {
     int id = s_my_id;
     SDL_UnlockMutex(s_lock);
     return id;
+}
+
+bool mp_client_wants_position(void) {
+    if (s_lock == NULL) {
+        return false;
+    }
+    SDL_LockMutex(s_lock);
+    bool wanted = s_state == MP_ONLINE && !s_position_known;
+    SDL_UnlockMutex(s_lock);
+    return wanted;
+}
+
+void mp_client_send_position(const MpPosition *p) {
+    if (s_lock == NULL) {
+        return;
+    }
+    SDL_LockMutex(s_lock);
+    if (s_state == MP_ONLINE) {
+        queue_put(&s_to_send, p);
+        s_position_known = p->map != MP_NOWHERE;
+    }
+    SDL_UnlockMutex(s_lock);
+}
+
+void mp_client_field_running(void) {
+    s_field_ms = mp_now_ms();
+}
+
+void mp_client_check_field(void) {
+    if (s_lock == NULL || mp_now_ms() - s_field_ms < FIELD_MS) {
+        return;
+    }
+    SDL_LockMutex(s_lock);
+    bool leaving = s_state == MP_ONLINE && s_position_known;
+    SDL_UnlockMutex(s_lock);
+    if (leaving) {
+        MpPosition p = { .map = MP_NOWHERE };
+        mp_client_send_position(&p);
+    }
+}
+
+bool mp_client_next_position(int id, MpPosition *out) {
+    if (s_lock == NULL) {
+        return false;
+    }
+    SDL_LockMutex(s_lock);
+    bool any = queue_take(&s_heard[id], out);
+    SDL_UnlockMutex(s_lock);
+    return any;
+}
+
+bool mp_client_last_position(int id, MpPosition *out) {
+    if (s_lock == NULL) {
+        return false;
+    }
+    SDL_LockMutex(s_lock);
+    bool known = s_players[id].online && s_last[id].map != MP_NOWHERE;
+    *out = s_last[id];
+    SDL_UnlockMutex(s_lock);
+    return known;
 }

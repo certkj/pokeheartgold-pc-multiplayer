@@ -80,6 +80,7 @@ bool mp_ui_update(void) {
             break;
         }
     }
+    mp_client_check_field();
     uint64_t now = pc_os_ms();
     while (s_toasts > 0 && now >= s_toast[0].until) {
         memmove(s_toast, s_toast + 1, sizeof s_toast[0] * --s_toasts);

@@ -722,7 +722,11 @@ static void FieldMap_InitFieldEffectsAndObjects(FieldSystem *fieldSystem) {
         loadsPerFrame = 5;
     }
 
+#ifdef PLATFORM_PC
+    MapObjectManager_InitRender(fieldSystem->mapObjectManager, 44, MapObjectsToPreload_GetCount(fieldSystem->mapObjectsToPreload) + 3, MapObjectsToPreload_GetIDs(fieldSystem->mapObjectsToPreload), loadsPerFrame); // MAP_OBJECT_RENDER_TEXTURES
+#else
     MapObjectManager_InitRender(fieldSystem->mapObjectManager, 32, MapObjectsToPreload_GetCount(fieldSystem->mapObjectsToPreload) + 3, MapObjectsToPreload_GetIDs(fieldSystem->mapObjectsToPreload), loadsPerFrame);
+#endif
     FollowMon_SetAltSequenceFrameFlags(fieldSystem->mapObjectManager);
     MapObjectModelList_Init(fieldSystem->fieldEffectManager);
     PlayerAvatar_InitMapFeatures(fieldSystem->playerAvatar);

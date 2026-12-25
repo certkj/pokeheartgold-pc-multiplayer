@@ -16,10 +16,13 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 
 BUILD = pathlib.Path(sys.argv[1]).resolve()
 RUNNER = os.environ.get("MP_TEST_RUNNER", "").split()   # e.g. wine
 WAIT = 30   # more than MP_TIMEOUT_MS
+PROTOCOL = 2         # MP_PROTOCOL
+POSITION_SIZE = 21   # mp_put_position
 
 
 def program(name):
@@ -118,6 +121,42 @@ def main():
                 except ConnectionError:
                     pass
         server.expect("too old or too new")
+        # Positions: relayed to the others, and the last one to who comes later.
+        raw = []
+        def raw_join(name):
+            s = socket.create_connection(("127.0.0.1", port), WAIT)
+            f = s.makefile("rb")
+            def read(kind):
+                while True:
+                    size, got = struct.unpack("<HB", f.read(3))
+                    data = f.read(size - 1)
+                    if got == kind:
+                        return data
+            body = b"HGMP" + struct.pack("<H", PROTOCOL)
+            body += hmac.new(b"secret", read(1)[6:], hashlib.sha256).digest()
+            body += b"\x01A" + bytes([len(name)]) + name
+            s.sendall(struct.pack("<HB", len(body) + 1, 2) + body)
+            raw.append(s)
+            my_id = read(3)[0]
+            server.expect("Player joined: " + name.decode())
+            red.expect("JOINED")
+            return s, read, my_id
+
+        first, first_read, first_id = raw_join(b"One")
+        position = bytes(range(1, POSITION_SIZE + 1))
+        first.sendall(struct.pack("<HB", POSITION_SIZE + 1, 8) + position)
+        time.sleep(0.5)
+        second, second_read, second_id = raw_join(b"Two")
+        assert second_read(8) == bytes([first_id]) + position
+        second.sendall(struct.pack("<HB", POSITION_SIZE + 1, 8) + position[::-1])
+        assert first_read(8)[0] == second_id
+        first.sendall(struct.pack("<HB", 5, 8) + b"abcd")   # too short
+        server.expect("Player left: One (invalid data)")
+        red.expect("LEFT")
+        second.shutdown(socket.SHUT_RDWR)
+        server.expect("Player left: Two")
+        red.expect("LEFT")
+
         # A slow login: bytes one at a time, still valid.
         with socket.create_connection(("127.0.0.1", port), WAIT) as s:
             f = s.makefile("rb")
