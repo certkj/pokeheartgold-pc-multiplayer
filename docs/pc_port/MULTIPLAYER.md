@@ -1,19 +1,55 @@
 # Online multiplayer
 
-Work in progress. In this version players connect to a server and **see each
-other in the overworld**, with their following Pokemon: walking, running, on the
-bike, surfing, jumping ledges.
+Two to four players connect to a server, each with their own save and story.
 
-- You see each other on the same map, indoors too, and across the borders of
-  outdoor maps. Somebody on another map appears when you meet again.
-- You can walk through each other, and pressing A in front of somebody does
-  nothing yet.
-- During a battle, a menu or a dialogue, that player stands still for the others,
-  who play on as usual.
-- NPCs move on their own in each game, and each save has its own story.
-- Other players are never written to your save.
+- **See each other** in the overworld, with the following Pokemon: walking,
+  running, on the bike, surfing. Indoors too, and across the borders of outdoor
+  maps. Players can be on different maps and walk through each other.
+- **Trade and battle**: stand in front of another player and press **A**. The
+  menu offers a trade, a single battle, a double battle and, with four players
+  online, a 2-on-2 battle. The other player is asked first.
+- **Fight trainers together**: before a trainer battle, the game asks "Wait for a
+  friend to fight this trainer together?".
+- A wild encounter concerns only the player who found it. While somebody is in a
+  battle, a menu or a dialogue, the others play on.
 
-Planned: trades and versus battles, then co-op trainer battles.
+### Battles between players
+
+Teams start in full health and nothing that happens stays: no lost HP, no
+experience, no money. The connection of the DS games (Union Room, Pokemon
+Center) is not needed. If somebody goes offline, the battle ends without a
+winner.
+
+### Trades
+
+The game's own trade screen; both saves are written at the end of each trade, as
+in the original. Pokemon that evolve by trading do.
+
+### Trainer battles together
+
+1. The player who meets the trainer (the owner) chooses **YES**: "Waiting for
+   player...". **NO**, or **B** while waiting, starts the usual battle alone; it
+   then counts only for that player.
+2. Everybody else is asked, wherever they are, as soon as they are free (a note
+   at the top of the screen tells those in a menu or a battle). The first to
+   accept joins.
+3. The battle is a double battle: one Pokemon of each player at a time, against
+   two trainers, or against one trainer who sends out two. A trainer with
+   a single Pokemon sends out a second one like it.
+4. Each player gets the whole prize money and the Exp. Points for their own
+   team, with new levels, moves and evolutions, after the battle.
+5. An ordinary trainer then counts as beaten in **both** saves.
+
+Limits:
+
+- Gym leaders, rivals and other trainers of the story count only for the owner:
+  badges and events belong to a story that the friend's save may not have
+  reached. The friend still gets money and experience, and can ask
+  for help with the same battle in their own game.
+- The bag cannot be used in these battles, nor can one run.
+- Battles in which a character of the story fights at your side are not shared.
+- If everybody's Pokemon faint, both players black out, as if they had lost
+  alone. If the friend goes offline, the owner fights the trainer alone, from the start.
 
 ## Play
 
@@ -97,6 +133,17 @@ Automatic test, without a ROM: `ctest --test-dir build-clang -R mp_test --output
 | `mp_client.h`, `.c` | the game's connection, in its own thread; the game reads events with `mp_client_poll()` |
 | `mp_position.h` | what is sent about a player: place, look, following Pokemon |
 | `mp_field.h`, `.c` | the other players as map objects of the game; called by `FieldSystem_Main()` |
+| `mp_link.h`, `.c` | invitations, and linking the games of a session with the game's own wireless code |
+| `mp_coop.h`, `.c` | trainer battles fought by two players |
+| `mp_dialog.h`, `.c` | the game's message box and menus, for the two above |
+| `../nitro/wm_pc.c` | the DS radio: its packets go through the server during a session |
 | `mp_ui.h`, `.c` | messages over the top screen, and the Online tab of the settings area (`../ui_pc.c`) |
 
 `MP_PROTOCOL` must be raised whenever a message changes.
+
+Talking to a player with the game's message box is learnt from
+[MultiMon](https://github.com/Heyitstyler/MultiMon) (MIT, Copyright (c) 2026
+Heyitstyler).
+
+Test hooks for battles: `PHG_TEST_TRAINER=ID[+ID2]:FRAME` starts a trainer
+battle, with the offer to wait for a friend.

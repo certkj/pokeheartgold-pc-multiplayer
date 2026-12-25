@@ -587,11 +587,20 @@ typedef struct {
     enum HeapID heapID;
     u32 *winFlag;
     int friend;
-    BOOL linked;
+    BOOL linked, ordinary;
 } Owner;
 
+/* The scripts all trainers share, not one written for this trainer. */
+static BOOL IsOrdinaryTrainer(TaskManager *taskManager) {
+    ScriptEnvironment *env = TaskManager_GetEnvironment(taskManager);
+    if (env == NULL || env->check != Unk80_10_C_MAGIC) {
+        return FALSE;
+    }
+    u16 script = env->activeScriptNumber;
+    return script >= _std_npc_trainer && script < _std_npc_trainer_2 + (_std_npc_trainer_2 - _std_npc_trainer);
+}
+
 static void FillInfo(FieldSystem *fieldSystem, const Owner *o) {
-    const u16 *script = FieldSysGetAttrAddr(fieldSystem, SCRIPTENV_ACTIVE_SCRIPT_NUMBER);
     BattleSetup *setup = BattleSetup_New(HEAP_ID_FIELD2, BATTLE_TYPE_TRAINER);
     BattleSetup_InitFromFieldSystem(setup, fieldSystem);
     memset(&sInfo, 0, sizeof sInfo);
@@ -603,7 +612,7 @@ static void FillInfo(FieldSystem *fieldSystem, const Owner *o) {
     sInfo.terrain = setup->terrain;
     sInfo.timeOfDay = setup->timeOfDay;
     sInfo.weather = setup->weatherType;
-    sInfo.ordinary = *script >= _std_npc_trainer && *script < _std_npc_trainer_2 + (_std_npc_trainer_2 - _std_npc_trainer);
+    sInfo.ordinary = o->ordinary;
     sInfo.harmless = o->a4 != 0;
     BattleSetup_Delete(setup);
 }
@@ -722,6 +731,7 @@ BOOL pc_mp_coop_offer(TaskManager *taskManager, u32 trainer1, u32 trainer2, u32 
     o->a5 = a5;
     o->heapID = heapID;
     o->winFlag = winFlag;
+    o->ordinary = IsOrdinaryTrainer(taskManager);
     TaskManager_Call(taskManager, Task_Owner, o);
     return TRUE;
 }

@@ -137,7 +137,9 @@ At the bottom right, with the mouse:
 
 - **Settings**: volume, dialogue speed (`Fast` by default; `Original` follows
   TEXT SPEED in the game's options), Exp. All, full screen.
-- **Controls**: the keys, as they are set in `config.ini`.
+- **Controls**: every key and gamepad button. Click a line, then press the new key
+  or gamepad button (Esc cancels). A key already in use changes places
+  with the old one. **Reset all** brings the defaults back.
 - **Online**: name, server, password, who is online.
 
 **Exp. All** (on by default): each Pokemon that fought gets all the Exp. Points,
@@ -150,5 +152,5 @@ top screen.
 ### Limitations
 
 Wireless and online features (trades, wireless battles, Wi-Fi, GTS,
-Pokéwalker) are not available. This fork is adding its own online multiplayer
-(F6): see `MULTIPLAYER.txt` (`docs/pc_port/MULTIPLAYER.md` in the sources).
+Pokéwalker) are not available. This fork has its own online multiplayer instead
+(F6; trades, battles, trainer battles with a friend): see `MULTIPLAYER.txt` (`docs/pc_port/MULTIPLAYER.md` in the sources).
