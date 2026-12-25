@@ -413,7 +413,6 @@ static BOOL Task_Reward(TaskManager *taskManager) {
             int moveSlot = MoveSelectionResult_GetMoveSlot((MoveSelectionResult *)r->summary);
             Heap_Free(r->summary);
             if (moveSlot < MAX_MON_MOVES) {
-                InsertNames(mon, r->move);
                 PartyMonSetMoveInSlot(party, r->slot, moveSlot, r->move);
                 r->move = MOVE_NONE;   /* learned */
             }

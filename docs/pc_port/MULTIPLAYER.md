@@ -48,8 +48,9 @@ Limits:
   for help with the same battle in their own game.
 - The bag cannot be used in these battles, nor can one run.
 - Battles in which a character of the story fights at your side are not shared.
-- If everybody's Pokemon faint, both players black out, as if they had lost
-  alone. If the friend goes offline, the owner fights the trainer alone, from the start.
+- If everybody's Pokemon faint, both players black out and wake up at their own
+  Pokemon Center, without losing money.
+- If the friend goes offline, the owner fights the trainer alone, from the start.
 
 ## Play
 
