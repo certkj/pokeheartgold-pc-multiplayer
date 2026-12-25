@@ -232,3 +232,13 @@ void pc_crash_install(void) {
     sigaction(SIGABRT, &sa, NULL);
 }
 #endif
+
+/* The game's wireless code gives up: the player only sees "A communication
+ * error has occurred", the log says where it came from. */
+void pc_log_link_error(const char *what) {
+    static int s_count;
+    if (s_count++ < 20) {
+        pc_warn("%s", what);
+        pc_log_backtrace("link");
+    }
+}

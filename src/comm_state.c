@@ -1542,7 +1542,13 @@ int CommState_IsWifi(void) {
     return Comm_IsWifiLinkMode(CommState_GetLinkMode());
 }
 
+#ifdef PLATFORM_PC
+void pc_log_link_error(const char *what); // src/platform_pc/crash_pc.c
+#endif
 static void CommState_SetErrorScreen(s8 errorScreen) {
+#ifdef PLATFORM_PC
+    pc_log_link_error("link error screen");
+#endif
     if (sCommState) {
         sCommState->errorScreen = errorScreen;
     }
@@ -1607,6 +1613,9 @@ BOOL CommState_IsLinkDown(void) {
 }
 
 BOOL CommState_SetError(int errorKind) {
+#ifdef PLATFORM_PC
+    pc_log_link_error("link error set");
+#endif
     if (sCommState) {
         sCommState->errorKind = errorKind;
         Comm_StopFrameUpdate();

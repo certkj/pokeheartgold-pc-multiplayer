@@ -83,6 +83,7 @@ static struct {
     u32 money;
     u32 exp[PARTY_SIZE];
     u8  fought;                   /* bit per slot */
+    u8  revived;                  /* 1 + the slot that got 1 HP back */
 } sGain;
 
 /* -------------------------------------------------------------- the battle */
@@ -250,6 +251,19 @@ void pc_mp_coop_battle_over(BattleSystem *battleSystem) {
             }
         }
         PlayerProfile_AddMoney(profile, sGain.money);
+        /* The friend finished it. The overworld needs somebody who can walk
+         * behind the player: without one the game stops with "A communication
+         * error has occurred", so this is done before it comes back. */
+        for (int i = 0; i < Party_GetCount(party) && CountAlivePokemon(party) == 0; i++) {
+            Pokemon *mon = Party_GetMonByIndex(party, i);
+            if (IsFighter(mon)) {
+                u32 value = 1;
+                SetMonData(mon, MON_DATA_HP, &value);
+                value = 0;
+                SetMonData(mon, MON_DATA_STATUS, &value);
+                sGain.revived = i + 1;
+            }
+        }
     }
     pc_log("mp: battle together over, outcome %d, money %u, exp %u %u %u %u %u %u, fought %02X", outcome, sGain.money,
         sGain.exp[0], sGain.exp[1], sGain.exp[2], sGain.exp[3], sGain.exp[4], sGain.exp[5], sGain.fought);
@@ -475,18 +489,10 @@ static BOOL Task_Reward(TaskManager *taskManager) {
 
     case R_FRIEND:
         r->step = R_END;
-        if (CountAlivePokemon(party) == 0) {   /* the friend finished it */
-            for (int i = 0; i < Party_GetCount(party); i++) {
-                mon = Party_GetMonByIndex(party, i);
-                if (IsFighter(mon)) {
-                    u32 hp = 1;
-                    SetMonData(mon, MON_DATA_HP, &hp);
-                    InsertNames(mon, MOVE_NONE);
-                    Dialog_Say(fieldSystem, DIALOG_INSERT_0 " got back up\nwith 1 HP.");
-                    r->step = R_LAST;
-                    break;
-                }
-            }
+        if (sGain.revived != 0) {
+            InsertNames(Party_GetMonByIndex(party, sGain.revived - 1), MOVE_NONE);
+            Dialog_Say(fieldSystem, DIALOG_INSERT_0 " got back up\nwith 1 HP.");
+            r->step = R_LAST;
         }
         if (r->friend && sInfo.ordinary && !TrainerFlagCheck(saveData, sInfo.trainer1)) {
             TrainerFlagSet(saveData, sInfo.trainer1);

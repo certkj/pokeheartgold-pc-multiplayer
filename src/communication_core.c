@@ -1451,7 +1451,13 @@ BOOL Comm_IsSendingMoveKeys(void) {
     return sCommCore.work->keySendTimer != 0;
 }
 
+#ifdef PLATFORM_PC
+void pc_log_link_error(const char *what); // src/platform_pc/crash_pc.c
+#endif
 void Comm_SetLinkError(void) {
+#ifdef PLATFORM_PC
+    pc_log_link_error("link error");
+#endif
     sCommCore.work->linkError = 1;
 }
 
