@@ -33,23 +33,34 @@ in the original. Pokemon that evolve by trading do.
 2. Everybody else is asked, wherever they are, as soon as they are free (a note
    at the top of the screen tells those in a menu or a battle). The first to
    accept joins.
-3. The battle is a double battle: one Pokemon of each player at a time, against
+3. Each player chooses a team of three Pokemon (fewer if fewer can battle), in
+   the order they fight. Fainted Pokemon and Eggs cannot be chosen.
+4. The battle is a double battle: one Pokemon of each player at a time, against
    two trainers, or against one trainer who sends out two. A trainer with
    a single Pokemon sends out a second one like it.
-4. Each player gets the whole prize money and the Exp. Points for their own
+5. Each player gets the whole prize money and the Exp. Points for their own
    team, with new levels, moves and evolutions, after the battle.
-5. An ordinary trainer then counts as beaten in **both** saves.
+6. An ordinary trainer then counts as beaten in **both** saves.
+7. Gym leaders, rivals and other battles of the story count for the friend too:
+   the badge, the TM and what the victory changes in the story. This needs the
+   friend's story to be at the same point; for a gym, the friend must have been
+   to its town. Otherwise the friend only gets money and experience, and the
+   battle still waits in their own game. Whitney and Clair hand over their badge
+   later, as always: the friend goes on from there.
+
+Each player can use their own bag: choosing an item takes the turn, and both
+see it used. Poke Balls are blocked by the trainer.
+
+If the friend finishes the battle after all your Pokemon fainted, you win too,
+and your first Pokemon gets back up with 1 HP. If everybody's Pokemon faint,
+both players lose money, as after any lost battle, and wake up at their own
+Pokemon Center.
 
 Limits:
 
-- Gym leaders, rivals and other trainers of the story count only for the owner:
-  badges and events belong to a story that the friend's save may not have
-  reached. The friend still gets money and experience, and can ask
-  for help with the same battle in their own game.
-- The bag cannot be used in these battles, nor can one run.
+- The Elite Four, the Champion and Red count only for the owner.
+- One cannot run, as from any trainer.
 - Battles in which a character of the story fights at your side are not shared.
-- If everybody's Pokemon faint, both players black out and wake up at their own
-  Pokemon Center, without losing money.
 - If the friend goes offline, the owner fights the trainer alone, from the start.
 
 ## Play
@@ -136,7 +147,9 @@ Automatic test, without a ROM: `ctest --test-dir build-clang -R mp_test --output
 | `mp_field.h`, `.c` | the other players as map objects of the game; called by `FieldSystem_Main()` |
 | `mp_link.h`, `.c` | invitations, and linking the games of a session with the game's own wireless code |
 | `mp_coop.h`, `.c` | trainer battles fought by two players |
-| `mp_dialog.h`, `.c` | the game's message box and menus, for the two above |
+| `mp_coop_bag.c` | the bag in these battles |
+| `mp_story.h`, `.c` | gym leaders, rivals...: what the owner's script changes, made in the friend's save |
+| `mp_dialog.h`, `.c` | the game's message box and menus, for the ones above |
 | `../nitro/wm_pc.c` | the DS radio: its packets go through the server during a session |
 | `mp_ui.h`, `.c` | messages over the top screen, and the Online tab of the settings area (`../ui_pc.c`) |
 
@@ -147,4 +160,6 @@ Talking to a player with the game's message box is learnt from
 Heyitstyler).
 
 Test hooks for battles: `PHG_TEST_TRAINER=ID[+ID2]:FRAME` starts a trainer
-battle, with the offer to wait for a friend.
+battle, with the offer to wait for a friend; `5000+N` runs script N of the map
+instead, `5000` logs what each battle of the story would change for a friend.
+`PHG_TEST_TEAM=214` chooses the team.
