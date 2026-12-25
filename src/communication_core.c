@@ -65,6 +65,15 @@ static BOOL Comm_IsKeySyncEnabled(void);
 static void Comm_UpdateTransferModeHandshake(void);
 static int Comm_GetChildFrameSize(u16 linkMode);
 
+// How many frames can be on their way to the other DS. The answers of a DS in
+// the same room come at once; through a server they take several frames, so
+// more of them have to be on their way for the same speed.
+#ifdef PLATFORM_PC
+#define COMM_FRAMES_IN_FLIGHT 19
+#else
+#define COMM_FRAMES_IN_FLIGHT 3
+#endif
+
 static CommCore sCommCore;
 static CommSendStages sCommSendStages = {
     { 4, 4 }
@@ -498,7 +507,7 @@ static void Comm_UpdateChildSend(void) {
         if (!Comm_IsNetIdConnected(Comm_GetLocalNetId())) {
             return;
         }
-        if (sCommSendStages.stage[1] == 4 && sCommCore.work->sentFrames <= 3) {
+        if (sCommSendStages.stage[1] == 4 && sCommCore.work->sentFrames <= COMM_FRAMES_IN_FLIGHT) {
             Comm_BuildChildFrame(sCommCore.work->childFrames[sCommCore.work->childFrameIndex]);
             Comm_BuildChildFrame(sCommCore.work->childFrames[1 - sCommCore.work->childFrameIndex]);
             sCommSendStages.stage[1] = 0;
@@ -579,7 +588,7 @@ static BOOL Comm_HasNoChildBacklog(void) {
     int count = Comm_GetMaxChildren((u16)CommState_GetLinkMode()) + 1;
     int i;
     for (i = 1; i < count; i++) {
-        if (Comm_IsNetIdConnected((u16)i) && sCommCore.work->childSentFrames[i] > 3) {
+        if (Comm_IsNetIdConnected((u16)i) && sCommCore.work->childSentFrames[i] > COMM_FRAMES_IN_FLIGHT) {
             return FALSE;
         }
     }
