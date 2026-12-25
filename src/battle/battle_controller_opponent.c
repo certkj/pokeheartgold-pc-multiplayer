@@ -849,6 +849,9 @@ static void BattleControllerOpponent_PlaySong(BattleSystem *battleSystem, Oppone
 static void BattleControllerOpponent_SetBattleResults(BattleSystem *battleSystem, OpponentData *opponentData);
 static void BattleControllerOpponent_BlankMessage(BattleSystem *battleSystem, OpponentData *opponentData);
 static void OpponentData_ClearCommand(OpponentData *opponentData);
+#ifdef PLATFORM_PC
+static void BattleControllerOpponent_PcPartyMon(BattleSystem *battleSystem, OpponentData *opponentData);
+#endif
 static void BattleControllerOpponent_ScreenFade(BattleSystem *battleSystem, OpponentData *opponentData);
 static void OpponentData_PlayEncounterAnimation(BattleSystem *battleSystem, OpponentData *opponentData);
 static void OpponentData_PokemonEncounter(BattleSystem *battleSystem, OpponentData *opponentData, BattleControllerPacketPokemonEncounter *packet);
@@ -1053,6 +1056,9 @@ static const OpponentCommandHandler sOpponentCommandHandlers[] = {
     BattleControllerOpponent_SetBattleResults,
     BattleControllerOpponent_BlankMessage,
     BattleControllerOpponent_ScreenFade,
+#ifdef PLATFORM_PC
+    BattleControllerOpponent_PcPartyMon,
+#endif
 };
 
 int TrainerAI_PostKOSwitchIn(BattleSystem *battleSystem, int battler) {
@@ -1663,6 +1669,14 @@ static void BattleControllerOpponent_PartyStatusHeal(BattleSystem *battleSystem,
     BattleController_EmitCommandComplete(battleSystem, opponentData->battlerId, packet->command);
     OpponentData_ClearCommand(opponentData);
 }
+
+#ifdef PLATFORM_PC
+static void BattleControllerOpponent_PcPartyMon(BattleSystem *battleSystem, OpponentData *opponentData) {
+    pc_mp_coop_party_mon_received(battleSystem, opponentData->battlerId, OPPONENT_COMMAND(opponentData));
+    BattleController_EmitCommandComplete(battleSystem, opponentData->battlerId, OPPONENT_COMMAND_ID(opponentData));
+    OpponentData_ClearCommand(opponentData);
+}
+#endif
 
 static void BattleControllerOpponent_SelectMoveToForget(BattleSystem *battleSystem, OpponentData *opponentData) {
     OpponentData_SelectMoveToForget(battleSystem, opponentData, OPPONENT_COMMAND(opponentData));
@@ -2404,6 +2418,11 @@ static SysTask *OpponentData_SelectItem(BattleSystem *battleSystem, OpponentData
         }
         work->embargoFlag[i] = packet->embargoFlag[i];
     }
+#ifdef PLATFORM_PC
+    if (pc_mp_coop_battle()) {
+        pc_mp_coop_item_info_received(battleSystem, opponentData->battlerId, packet->selectedMonIndex[opponentData->battlerId], &packet->info);
+    }
+#endif
     return SysTask_CreateOnMainQueue((SysTaskFunc)opponentData->inputTasks[3], work, 0);
 }
 
@@ -4906,6 +4925,12 @@ static void Task_PlayerSelectItem(SysTask *task, void *data) {
     case SELECT_ITEM_STATE_CHECK_ITEM:
         if (!PaletteData_GetSelectedBuffersBitmask(palette)) {
             PaletteBlink_SetState(BattleSystem_GetMessageIcon(work->battleSystem), 0);
+#ifdef PLATFORM_PC
+            if (pc_mp_coop_battle()) {
+                work->state = SELECT_ITEM_STATE_REPLY; // it is used in the turn
+                break;
+            }
+#endif
             if (work->bagMenu->selectedItem) {
                 work->state = SELECT_ITEM_STATE_PRINT_USED_MSG;
                 switch (work->bagMenu->selectedPocket) {
@@ -4985,6 +5010,12 @@ static void Task_PlayerSelectItem(SysTask *task, void *data) {
             input.pocket = work->bagMenu->selectedPocket;
             if (input.pocket <= BTLPOCKETLIST_STATUS_RESTORE) {
                 input.target = work->partyMenu->args->partyOrder[work->partyMenu->args->selectedMon] + 1;
+#ifdef PLATFORM_PC
+                if (pc_mp_coop_battle() && GetItemAttr(input.item, ITEMATTR_PP_RESTORE, HEAP_ID_BATTLE)
+                    && !GetItemAttr(input.item, ITEMATTR_PP_RESTORE_ALL, HEAP_ID_BATTLE)) {
+                    input.pocket |= work->partyMenu->args->selectedMove << 4;
+                }
+#endif
             }
         }
         BattleController_ReplyItemSelection(work->battleSystem, work->battlerId, input);

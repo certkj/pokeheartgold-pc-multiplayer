@@ -51,6 +51,9 @@
 #include "touchscreen.h"
 #include "type_icon_resources.h"
 #include "ui_util.h"
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_coop.h"
+#endif
 
 // In-battle party screen. Pages: 0 party list, 1 mon menu (SHIFT / SUMMARY / CHECK MOVES), 2 summary,
 // 3 move list, 4 move detail, 5 restore PP, 6 / 8 learn move (battle / contest view), 7 / 9 confirm the move to
@@ -745,6 +748,14 @@ static int BattlePartyMenu_TryUseItemOnMon(BattlePartyMenu *menu) {
         menu->nextState = BATTLE_PARTY_STATE_SHOW_RESTORE_PP;
         return BATTLE_PARTY_STATE_WAIT_BUTTON_ANIM;
     }
+#ifdef PLATFORM_PC
+    if (pc_mp_coop_battle() && pc_mp_coop_item_works(context->battleSystem, context->battlerId, context->partyOrder[context->selectedMon], 0, context->item)) {
+        BattlePartyMenu_ConsumeItem(context->battleSystem, context->item, context->pocket, context->heapID);
+        menu->nextState = BATTLE_PARTY_STATE_FADE_OUT;
+        return BATTLE_PARTY_STATE_WAIT_BUTTON_ANIM;
+    }
+    if (!pc_mp_coop_battle())
+#endif
     if (BattleSystem_RecoverStatus(context->battleSystem, context->battlerId, context->partyOrder[context->selectedMon], 0, context->item) == TRUE) {
         if (GetItemAttr(context->item, ITEMATTR_PP_RESTORE_ALL, context->heapID)) {
             menu->nextState = BATTLE_PARTY_STATE_SHOW_RESTORE_PP;
@@ -1035,6 +1046,14 @@ static int BattlePartyMenu_HandleRestorePPInput(BattlePartyMenu *menu) {
         menu->context->selectedMove = input;
         PlaySE(SEQ_SE_DP_DECIDE);
         BattlePartyMenu_StartButtonAnim(menu, (u8)(input + BATTLE_PARTY_BUTTON_RESTORE_PP_MOVE_0));
+#ifdef PLATFORM_PC
+        if (pc_mp_coop_battle() && pc_mp_coop_item_works(context->battleSystem, context->battlerId, context->partyOrder[context->selectedMon], input, context->item)) {
+            BattlePartyMenu_ConsumeItem(context->battleSystem, context->item, context->pocket, context->heapID);
+            menu->nextState = BATTLE_PARTY_STATE_FADE_OUT;
+            return BATTLE_PARTY_STATE_WAIT_BUTTON_ANIM;
+        }
+        if (!pc_mp_coop_battle())
+#endif
         if (BattleSystem_RecoverStatus(context->battleSystem, context->battlerId, context->partyOrder[context->selectedMon], input, context->item) == TRUE) {
             menu->effectState = 0;
             menu->nextState = BATTLE_PARTY_STATE_ITEM_EFFECT;
@@ -1697,6 +1716,11 @@ static u8 BattlePartyMenu_IsSelectedMonEgg(BattlePartyMenu *menu) {
 
 static BOOL BattlePartyMenu_IsDoubleBattle(BattlePartyMenu *menu) {
     u32 battleType = BattleSystem_GetBattleType(menu->context->battleSystem);
+#ifdef PLATFORM_PC
+    if (pc_mp_coop_battle() && menu->context->mode == BATTLE_PARTY_MODE_USE_ITEM) {
+        return FALSE; // only the player's own Pokemon are listed
+    }
+#endif
 
     if (battleType != BATTLE_TYPE_AI_MULTI && battleType != (BATTLE_TYPE_TRAINER | BATTLE_TYPE_AI_MULTI) && (battleType & (BATTLE_TYPE_DOUBLES | BATTLE_TYPE_TAG)) != 0) {
         return TRUE;
@@ -1706,6 +1730,11 @@ static BOOL BattlePartyMenu_IsDoubleBattle(BattlePartyMenu *menu) {
 
 static BOOL BattlePartyMenu_IsMultiBattle(BattlePartyMenu *menu) {
     u32 battleType = BattleSystem_GetBattleType(menu->context->battleSystem);
+#ifdef PLATFORM_PC
+    if (pc_mp_coop_battle() && menu->context->mode == BATTLE_PARTY_MODE_USE_ITEM) {
+        return FALSE;
+    }
+#endif
 
     if (battleType != BATTLE_TYPE_AI_MULTI && battleType != (BATTLE_TYPE_TRAINER | BATTLE_TYPE_AI_MULTI) && (battleType & BATTLE_TYPE_MULTI) != 0) {
         return TRUE;

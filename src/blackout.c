@@ -20,6 +20,9 @@
 #include "field_overworld_restore.h"
 #include "field_warp_reset.h"
 #include "use_item_on_mon.h"
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_coop.h"
+#endif
 
 static void Blackout_InitDisplays(BgConfig *bgConfig);
 static void Blackout_DrawMessage(FieldSystem *fieldSystem, TaskManager *taskManager);
@@ -106,6 +109,13 @@ static void Blackout_DrawMessage(FieldSystem *fieldSystem, TaskManager *taskMana
         // {STRVAR_1 3, 0, 0} scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm...
         Blackout_PrintMessage(env, msg_0203_00003, 0, 0);
     }
+#ifdef PLATFORM_PC
+    String *loss = pc_mp_coop_loss_text(HEAP_ID_FIELD2);
+    if (loss != NULL) {
+        AddTextPrinterParameterizedWithColor(&env->window, 0, loss, 0, 100, TEXT_SPEED_NOTRANSFER, MAKE_TEXT_COLOR(1, 2, 0), NULL);
+        String_Delete(loss);
+    }
+#endif
     CopyWindowToVram(&env->window);
     TaskManager_Call(taskManager, Task_ShowPrintedBlackoutMessage, env);
 }

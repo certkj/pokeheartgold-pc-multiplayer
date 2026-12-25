@@ -80,6 +80,9 @@ enum OpponentCommand {
     OPPONENT_COMMAND_SET_BATTLE_RESULTS,
     OPPONENT_COMMAND_BLANK_MESSAGE,
     OPPONENT_COMMAND_SCREEN_FADE,
+#ifdef PLATFORM_PC
+    OPPONENT_COMMAND_PC_PARTY_MON, // src/platform_pc/mp/mp_coop_bag.c
+#endif
 };
 
 // Packets sent by the BattleController_Emit* functions. The first byte is the command that
@@ -215,6 +218,15 @@ typedef struct BattleControllerPacketSelectTarget {
     TargetPokemon targetMons[BATTLER_MAX];
 } BattleControllerPacketSelectTarget;
 
+#ifdef PLATFORM_PC
+typedef struct PcItemInfo {
+    u32 status;
+    u32 status2;
+    s8 statChanges[8];
+    u8 mistTurns;
+} PcItemInfo;
+#endif
+
 typedef struct BattleControllerPacketSelectItem {
     u8 command;
     u8 twoTargets;
@@ -223,6 +235,9 @@ typedef struct BattleControllerPacketSelectItem {
     u8 selectedMonIndex[BATTLER_MAX];
     u8 partyOrder[BATTLER_MAX][PARTY_SIZE];
     u8 embargoFlag[BATTLER_MAX];
+#ifdef PLATFORM_PC
+    PcItemInfo info;
+#endif
 } BattleControllerPacketSelectItem;
 
 typedef struct BattleControllerPacketShowMonList {

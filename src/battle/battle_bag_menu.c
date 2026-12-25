@@ -42,6 +42,9 @@
 #include "system.h"
 #include "text.h"
 #include "touchscreen.h"
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_coop.h"
+#endif
 
 // In-battle bag screen: pocket menu (page 0), item list (page 1) and use-item page (page 2) on the
 // touch screen, plus the auto-played tutorial bag.
@@ -500,7 +503,12 @@ static int BattleBagMenu_TryUseItem(BattleBagMenu *menu) {
             menu->nextState = BATTLE_BAG_STATE_CLOSE_MESSAGE;
             return BATTLE_BAG_STATE_WAIT_MESSAGE;
         }
+#ifdef PLATFORM_PC
+        if (pc_mp_coop_battle() ? pc_mp_coop_item_works(context->battleSystem, context->battlerId, slot, 0, context->selectedItem)
+                                : BattleSystem_RecoverStatus(context->battleSystem, context->battlerId, slot, 0, context->selectedItem) == TRUE) {
+#else
         if (BattleSystem_RecoverStatus(context->battleSystem, context->battlerId, slot, 0, context->selectedItem) == TRUE) {
+#endif
             BattleBagMenu_ConsumeItem(context->battleSystem, context->selectedItem, menu->pocket, context->heapID);
             return BATTLE_BAG_STATE_FADE_OUT;
         }

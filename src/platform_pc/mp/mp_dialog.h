@@ -8,6 +8,7 @@
 #include "global.h"
 
 #include "field_types_def.h"
+#include "pm_string.h"
 #include "list_menu_items.h"   /* LIST_NOTHING_CHOSEN, LIST_CANCEL */
 
 #define DIALOG_E_ACUTE  "\x01"   /* the e of Pokemon */
@@ -18,6 +19,8 @@
 __attribute__((format(printf, 2, 3))) void Dialog_Say(FieldSystem *fieldSystem, const char *format, ...);
 /* What DIALOG_INSERT_0 / 1 stand for (copied). */
 void Dialog_SetInsert(int which, const u16 *text);
+/* ASCII as a new string of the game. */
+String *Dialog_NewString(const char *text, enum HeapID heapID);
 BOOL Dialog_Printed(void);
 void Dialog_Close(FieldSystem *fieldSystem);
 

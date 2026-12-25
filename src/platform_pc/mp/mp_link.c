@@ -7,6 +7,7 @@
  *   ANSWER  session, 1 yes / 0 no         also sent to leave before START
  *   CANCEL  session                       never mind
  *   START   session, activity, count, player id of each AID, extra
+ *   READY   session                       the team is chosen
  *   LEAVE   session                       the link could not be made
  *   RADIO   session, a packet of nitro/wm_pc.c
  * The one who invites leads: it is player 0 of the session, the parent of the
@@ -51,7 +52,7 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { K_INVITE = 1, K_ANSWER, K_CANCEL, K_START, K_LEAVE, K_RADIO };
+enum { K_INVITE = 1, K_ANSWER, K_CANCEL, K_START, K_LEAVE, K_RADIO, K_READY };
 
 #define CONNECT_TIME  (30 * 60)   /* frames for all games to be linked */
 
@@ -74,6 +75,7 @@ typedef struct {
     BOOL active, lost;
     u8 id, activity;
     int me, count;                /* AIDs */
+    u8 ready;                     /* bit per AID */
     u8 player[MP_CLIENT_PLAYERS];
     u32 serial[MP_CLIENT_PLAYERS];
     u8 extra[MP_MAX_EXTRA];
@@ -266,6 +268,11 @@ static void OnMessage(int from, const u8 *message, int size) {
     case K_START:
         OnStart(from, session, data, size);
         break;
+    case K_READY:
+        if (sSession.active && sSession.id == session && AidOf(from) >= 0) {
+            sSession.ready |= 1 << AidOf(from);
+        }
+        break;
     case K_LEAVE:
         if (sSession.active && sSession.id == session && AidOf(from) >= 0) {
             MemberLost(AidOf(from));
@@ -412,7 +419,7 @@ typedef struct {
 enum {
     M_GREET, M_GREET_WAIT, M_MENU, M_WAIT,          /* the inviter */
     M_INVITED, M_INVITED_WAIT, M_YESNO, M_WAIT_START, /* the invited */
-    M_LINK, M_PLAY, M_RESTORE, M_FADE, M_UNLINK, M_AFTER,
+    M_LINK, M_LINKING, M_PLAY, M_RESTORE, M_FADE, M_UNLINK, M_AFTER,
     M_NOTE, M_END,
 };
 
@@ -623,6 +630,12 @@ static BOOL Task_Meeting(TaskManager *taskManager) {
         break;
 
     case M_LINK:
+        if (sSession.activity == MP_COOP) {
+            mp_coop_prepare(taskManager);
+        }
+        m->step = M_LINKING;
+        break;
+    case M_LINKING:
         Dialog_Say(fieldSystem, "Connecting... Please wait.");
         CallTask_Link(taskManager, &m->linked);
         m->step = M_PLAY;
@@ -718,6 +731,19 @@ void mp_link_cancel(void) {
 
 void mp_link_start(const u8 *players, int count, const void *extra, int size) {
     StartAsLeader(players, count, extra, size);
+}
+
+void mp_link_ready(void) {
+    u8 others = 0;
+    for (int i = 0; i < sSession.count; i++) {
+        others |= i != sSession.me ? 1 << sSession.player[i] : 0;
+    }
+    sSession.ready |= 1 << sSession.me;
+    Send(others, K_READY, sSession.id, NULL, 0);
+}
+
+BOOL mp_link_all_ready(void) {
+    return sSession.ready == (1 << sSession.count) - 1;
 }
 
 int mp_link_aid(void) {

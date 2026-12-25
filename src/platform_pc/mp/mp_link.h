@@ -30,7 +30,7 @@ typedef enum {
     MP_COOP,       /* two players against a trainer; extra: CoopInfo (mp_coop.c) */
     MP_ACTIVITY_COUNT,
 } MpActivity;
-#define MP_MAX_EXTRA 64
+#define MP_MAX_EXTRA 128
 
 int         mp_link_me(void);              /* our player id */
 u8          mp_link_online(void);          /* the other players: bit per id */
@@ -43,6 +43,9 @@ void        mp_link_cancel(void);
 /* Starts with those who said yes: players in the order of their AIDs, us
  * first. The others are told not to wait. */
 void        mp_link_start(const u8 *players, int count, const void *extra, int size);
+/* In a session, before the games are linked: ready when all have said so. */
+void        mp_link_ready(void);
+BOOL        mp_link_all_ready(void);
 int         mp_link_aid(void);             /* ours in the session */
 const void *mp_link_extra(int *size);      /* of the session */
 /* Tasks: links the games with the game's own wireless code, and ends it. */

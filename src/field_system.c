@@ -231,6 +231,9 @@ static BOOL PcTestTask_Trainer(TaskManager *taskman) {
     return TRUE;
 }
 
+void mp_story_dump(FieldSystem *fieldSystem);
+void StartMapSceneScript(FieldSystem *fieldSystem, u16 script, LocalMapObject *lastTalked);
+
 void pc_test_trainer_battle(u32 trainerId) {
     if (sFieldSysPtr == NULL) {
         return;
@@ -238,6 +241,22 @@ void pc_test_trainer_battle(u32 trainerId) {
     sPcTrainerId = trainerId;
     sPcTrainerWinFlag = 0;
     pc_log("test: trainer battle %u", (unsigned)trainerId);
+    if (trainerId >= 5000 && trainerId < 0x10000) { // 5000: what the scripts would change; 5000+N: script N of the map
+        if (trainerId == 5000) {
+            mp_story_dump(sFieldSysPtr);
+            return;
+        }
+        LocalMapObject *object = NULL;
+        for (int id = 0; id < 64; id++) {
+            object = MapObjectManager_GetFirstActiveObjectByID(sFieldSysPtr->mapObjectManager, id);
+            if (object != NULL && MapObject_GetScriptID(object) == trainerId - 5000) {
+                break;
+            }
+            object = NULL;
+        }
+        StartMapSceneScript(sFieldSysPtr, trainerId - 5000, object);
+        return;
+    }
     FieldSystem_CreateTask(sFieldSysPtr, PcTestTask_Trainer, NULL);
 }
 

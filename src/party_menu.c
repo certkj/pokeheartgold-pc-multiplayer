@@ -31,6 +31,9 @@
 #include "pokemon_summary.h"
 #include "use_item_on_mon.h"
 #include "vram_transfer_manager.h"
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_coop.h"
+#endif
 
 FS_EXTERN_OVERLAY(OVY_94);
 
@@ -1788,6 +1791,11 @@ u8 PartyMenu_GetLinkBattleEntryStatus(PartyMenu *partyMenu, u8 selection) {
     if (partyMenu->monsDrawState[selection].isEgg == TRUE || partyMenu->monsDrawState[selection].level > partyMenu->args->maxLevel) {
         return 0;
     }
+#ifdef PLATFORM_PC
+    if (pc_mp_coop_choosing() && partyMenu->monsDrawState[selection].hp == 0) {
+        return 0;
+    }
+#endif
     return 1;
 }
 

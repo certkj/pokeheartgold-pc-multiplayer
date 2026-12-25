@@ -60,6 +60,7 @@ static int BattleSystem_GetBattlerIDBySide(BattleSystem *battleSystem, BattleCon
 static void BattlerSetAbility(BattleContext *ctx, u8 battlerID, u8 ability);
 static void BattlerSetItem(BattleContext *ctx, u8 battlerId, u16 item);
 #ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_coop.h"
 void BattleScript_CalcEffortValues(Party *party, int slot, u32 species, u32 form); // also for mp_coop.c
 #else
 static void BattleScript_CalcEffortValues(Party *party, int slot, u32 species, u32 form);
@@ -91,6 +92,11 @@ BOOL RunBattleScript(BattleSystem *battleSystem, BattleContext *ctx) {
     BOOL ret;
 
     do {
+#ifdef PLATFORM_PC
+        if (ctx->battleScriptBuffer[ctx->scriptSeqNo] >= 225) {
+            ret = pc_mp_coop_script(battleSystem, ctx);
+        } else
+#endif
         ret = sBattleScriptCommandTable[ctx->battleScriptBuffer[ctx->scriptSeqNo]](battleSystem, ctx);
     } while (ctx->battleContinueFlag == 0 && (BattleSystem_GetBattleType(battleSystem) & BATTLE_TYPE_LINK) == 0);
 

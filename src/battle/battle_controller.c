@@ -641,6 +641,9 @@ void BattleController_EmitSelectItem(BattleSystem *battleSystem, BattleContext *
         packet.targetSemiInvulnerable = FALSE;
         packet.targetSubstitute = FALSE;
     }
+#ifdef PLATFORM_PC
+    pc_mp_coop_item_info(ctx, battlerId, &packet.info);
+#endif
     BattleController_EmitPacket(battleSystem, BATTLE_PACKET_COMMAND, battlerId, &packet, sizeof(packet));
 }
 

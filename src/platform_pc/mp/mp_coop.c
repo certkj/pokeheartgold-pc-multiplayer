@@ -8,9 +8,12 @@
  * battle does: HP, PP and status are kept, and on a victory each player gets
  * the prize money and the Exp. Points, with new levels, moves and evolutions.
  *
- * An ordinary trainer beaten together counts as beaten in both saves. Gym
- * leaders, rivals and other trainers with a script of their own only count in
- * the owner's: their story could not go on in the save of the friend.
+ * Before the battle each player chooses three Pokemon: their place in the
+ * party is kept in sTeam. The bag is in mp_coop_bag.c.
+ *
+ * An ordinary trainer beaten together counts as beaten in both saves; for gym
+ * leaders, rivals and others with a script of their own see mp_story.h. When
+ * both players have no Pokemon left, both lose money and black out.
  */
 #include "global.h"
 
@@ -31,11 +34,13 @@
 #include "field_overworld_restore.h"
 #include "field_overworld_transition.h"
 #include "field_system.h"
+#include "frontier_field_support.h"
 #include "game_stats.h"
 #include "item.h"
 #include "launch_application.h"
 #include "map_header.h"
 #include "party.h"
+#include "party_menu.h"
 #include "player_data.h"
 #include "pokedex.h"
 #include "pokemon.h"
@@ -54,8 +59,11 @@
 #include "mp_coop.h"
 #include "mp_dialog.h"
 #include "mp_link.h"
+#include "mp_story.h"
 #include "platform_pc.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define COOP_BATTLE_TYPE \
@@ -72,15 +80,21 @@ typedef struct {
     u8  battleBg, terrain, timeOfDay, weather;
     u8  ordinary;                 /* counts as beaten in both saves */
     u8  harmless;                 /* losing is part of the story: no blackout */
+    StoryPoint story;
 } CoopInfo;
+_Static_assert(sizeof(CoopInfo) <= MP_MAX_EXTRA, "sent with the invitation");
+
+#define TEAM_SIZE 3
 
 static CoopInfo sInfo;
 static BOOL sCoop;                /* from the setup to the end of the battle */
 static BOOL sAlone;               /* the owner fights alone: no offer */
+static u8 sTeam[PARTY_SIZE];      /* place in the party + 1, in the order chosen */
+static BOOL sChoosing;
 
 /* What the battle brought. */
 static struct {
-    u32 money;
+    u32 money, lost;
     u32 exp[PARTY_SIZE];
     u8  fought;                   /* bit per slot */
     u8  revived;                  /* 1 + the slot that got 1 HP back */
@@ -120,9 +134,8 @@ static void DealParty(Party *first, Party *second) {
 }
 
 static BattleSetup *NewSetup(FieldSystem *fieldSystem) {
-    static u8 sWholeParty[PARTY_SIZE];
     BattleSetup *setup = BattleSetup_New(HEAP_ID_FIELD2, COOP_BATTLE_TYPE);
-    BattleSetup_InitForLinkBattle(setup, fieldSystem, sWholeParty);
+    BattleSetup_InitForLinkBattle(setup, fieldSystem, sTeam);
     setup->battleBg = sInfo.battleBg;
     setup->terrain = sInfo.terrain;
     setup->timeOfDay = sInfo.timeOfDay;
@@ -209,6 +222,11 @@ static u32 Prize(BattleSystem *battleSystem, Party *party) {
     return prize;
 }
 
+/* Where a Pokemon of our team is in the party. */
+static int PartySlot(int i) {
+    return sTeam[i] - 1;
+}
+
 /* Battle_BattleExit, while the battle's data and heap still exist. */
 void pc_mp_coop_battle_over(BattleSystem *battleSystem) {
     SaveData *saveData = SaveData_Get();
@@ -221,10 +239,10 @@ void pc_mp_coop_battle_over(BattleSystem *battleSystem) {
     if (outcome == BATTLE_OUTCOME_NONE) {
         return;                   /* somebody left: it never happened */
     }
-    sGain.fought = battleSystem->monsBattled[me];
-    for (int i = 0; i < Party_GetCount(party); i++) {
+    for (int i = 0; i < Party_GetCount(battleSystem->trainerParty[me]); i++) {
         static const int sKept[] = { MON_DATA_HP, MON_DATA_STATUS };
-        Pokemon *from = Party_GetMonByIndex(battleSystem->trainerParty[me], i), *to = Party_GetMonByIndex(party, i);
+        Pokemon *from = Party_GetMonByIndex(battleSystem->trainerParty[me], i), *to = Party_GetMonByIndex(party, PartySlot(i));
+        sGain.fought |= (battleSystem->monsBattled[me] >> i & 1) << PartySlot(i);
         for (int k = 0; k < NELEMS(sKept); k++) {
             u32 value = GetMonData(from, sKept[k], NULL);
             SetMonData(to, sKept[k], &value);
@@ -236,6 +254,7 @@ void pc_mp_coop_battle_over(BattleSystem *battleSystem) {
             }
         }
     }
+    Save_Bag_Copy(battleSystem->bag, Save_Bag_Get(saveData));
     for (int side = BATTLER_ENEMY; side <= BATTLER_ENEMY2; side += 2) {
         for (int i = 0; i < Party_GetCount(battleSystem->trainerParty[side]); i++) {
             if (battleSystem->monsBattled[side] >> i & 1) {
@@ -264,9 +283,123 @@ void pc_mp_coop_battle_over(BattleSystem *battleSystem) {
                 sGain.revived = i + 1;
             }
         }
+    } else if (!sInfo.harmless) {
+        sGain.lost = CalcMoneyLoss(party, profile);
+        PlayerProfile_SubMoney(profile, sGain.lost);
+        pc_log("mp: battle together lost, and $%u", (unsigned)sGain.lost);
     }
     pc_log("mp: battle together over, outcome %d, money %u, exp %u %u %u %u %u %u, fought %02X", outcome, sGain.money,
         sGain.exp[0], sGain.exp[1], sGain.exp[2], sGain.exp[3], sGain.exp[4], sGain.exp[5], sGain.fought);
+}
+
+String *pc_mp_coop_loss_text(enum HeapID heapID) {
+    char text[60];
+    if (sGain.lost == 0) {
+        return NULL;
+    }
+    snprintf(text, sizeof text, "You lost $%u.", (unsigned)sGain.lost);
+    sGain.lost = 0;
+    return Dialog_NewString(text, heapID);
+}
+
+/* ------------------------------------------------------------ the team of 3 */
+
+typedef struct {
+    int step, count;
+    PartyMenuArgs *menu;
+} Prepare;
+
+enum {
+    P_START, P_ASKED, P_MENU, P_CHOSEN, P_FADE, P_READY, P_WAIT,
+};
+
+BOOL pc_mp_coop_choosing(void) {
+    return sChoosing;
+}
+
+static BOOL Task_Prepare(TaskManager *taskManager) {
+    FieldSystem *fieldSystem = TaskManager_GetFieldSystem(taskManager);
+    Prepare *p = TaskManager_GetEnvironment(taskManager);
+    Party *party = SaveArray_Party_Get(fieldSystem->saveData);
+
+    switch (p->step) {
+    case P_START:
+        memset(sTeam, 0, sizeof sTeam);
+        for (int i = 0; i < Party_GetCount(party); i++) {
+            Pokemon *mon = Party_GetMonByIndex(party, i);
+            if (IsFighter(mon) && GetMonData(mon, MON_DATA_HP, NULL) != 0 && p->count++ == 0) {
+                sTeam[0] = i + 1;
+            }
+        }
+        if (p->count <= 1) {
+            p->step = P_READY;     /* nothing to choose */
+            break;
+        }
+        p->count = p->count < TEAM_SIZE ? p->count : TEAM_SIZE;
+        if (getenv("PHG_TEST_TEAM") != NULL) {   /* for tests: "214" */
+            for (int i = 0; i < p->count; i++) {
+                sTeam[i] = getenv("PHG_TEST_TEAM")[i] - '0';
+            }
+            p->step = P_READY;
+            break;
+        }
+        Dialog_Say(fieldSystem, "Choose %d Pok" DIALOG_E_ACUTE "mon for this battle.", p->count);
+        p->step = P_ASKED;
+        break;
+    case P_ASKED:
+        if (Dialog_Printed() && Dialog_Pressed(PAD_BUTTON_A | PAD_BUTTON_B)) {
+            Dialog_Close(fieldSystem);
+            sChoosing = TRUE;
+            CallTask_LeaveOverworld(taskManager);
+            p->step = P_MENU;
+        }
+        break;
+    case P_MENU:
+        p->menu = NULL;
+        TaskManager_CallFrontierPartySelect(taskManager, (void **)&p->menu, PARTY_MENU_CONTEXT_UNION_ROOM_BATTLE_SELECT, 0,
+            p->count, p->count, MAX_LEVEL, 0);
+        p->step = P_CHOSEN;
+        break;
+    case P_CHOSEN: {
+        BOOL chosen = p->menu->partySlot == 6;
+        memset(sTeam, 0, sizeof sTeam);
+        memcpy(sTeam, p->menu->selectedOrder, p->count);
+        Heap_Free(p->menu);
+        if (!chosen && !pc_mp_link_lost()) {
+            p->step = P_MENU;      /* the friend is waiting */
+            break;
+        }
+        sChoosing = FALSE;
+        CallTask_RestoreOverworld(taskManager);
+        p->step = P_FADE;
+        break;
+    }
+    case P_FADE:
+        CallTask_FadeFromBlack(taskManager);
+        p->step = P_READY;
+        break;
+    case P_READY:
+        pc_log("mp: team %d %d %d", sTeam[0], sTeam[1], sTeam[2]);
+        mp_link_ready();
+        if (!mp_link_all_ready()) {
+            Dialog_Say(fieldSystem, "Waiting for the other player\nto choose...");
+        }
+        p->step = P_WAIT;
+        break;
+    case P_WAIT:
+        if (mp_link_all_ready() || pc_mp_link_lost()) {
+            Heap_Free(p);
+            return TRUE;
+        }
+        break;
+    }
+    return FALSE;
+}
+
+void mp_coop_prepare(TaskManager *taskManager) {
+    Prepare *p = Heap_AllocAtEnd(HEAP_ID_FIELD2, sizeof *p);
+    memset(p, 0, sizeof *p);
+    TaskManager_Call(taskManager, Task_Prepare, p);
 }
 
 /* -------------------------------------------------------------- the reward */
@@ -274,7 +407,7 @@ void pc_mp_coop_battle_over(BattleSystem *battleSystem) {
 enum {
     R_START, R_NEXT_MON, R_TOLD, R_LEVEL, R_LEARN, R_LEARNED, R_FULL, R_FULL_YESNO,
     R_FORGET, R_FORGET_APP, R_FORGET_FADE, R_FORGOTTEN,
-    R_EVOLVE, R_EVOLVING, R_EVOLVED_FADE, R_FRIEND, R_LAST, R_END,
+    R_EVOLVE, R_EVOLVING, R_EVOLVED_FADE, R_REVIVED, R_FRIEND, R_BADGE, R_ITEM, R_STORY, R_TOLD_STORY, R_END,
 };
 
 typedef struct {
@@ -288,6 +421,8 @@ typedef struct {
     BOOL left;                    /* the overworld was left for evolutions */
     PokemonSummaryArgs *summary;
     EvolutionTaskData *evolution;
+    StoryResult story;
+    int itemsTold, after;
 } Reward;
 
 static void InsertNames(Pokemon *mon, u16 move) {
@@ -321,6 +456,14 @@ static int NextRewarded(const Reward *r) {
     }
     return -1;
 }
+
+/* A message; once confirmed, step `after` follows. */
+#define Tell(fieldSystem, r, next, ...) \
+    do { \
+        Dialog_Say(fieldSystem, __VA_ARGS__); \
+        (r)->after = (next); \
+        (r)->step = R_TOLD_STORY; \
+    } while (0)
 
 static BOOL Task_Reward(TaskManager *taskManager) {
     FieldSystem *fieldSystem = TaskManager_GetFieldSystem(taskManager);
@@ -453,7 +596,7 @@ static BOOL Task_Reward(TaskManager *taskManager) {
                 CallTask_RestoreOverworld(taskManager);
                 r->step = R_EVOLVED_FADE;
             } else {
-                r->step = R_FRIEND;
+                r->step = R_REVIVED;
             }
         } else {
             int method;
@@ -484,30 +627,64 @@ static BOOL Task_Reward(TaskManager *taskManager) {
         break;
     case R_EVOLVED_FADE:
         CallTask_FadeFromBlack(taskManager);
-        r->step = R_FRIEND;
+        r->step = R_REVIVED;
         break;
 
-    case R_FRIEND:
-        r->step = R_END;
+    case R_REVIVED:
+        r->step = R_FRIEND;
         if (sGain.revived != 0) {
             InsertNames(Party_GetMonByIndex(party, sGain.revived - 1), MOVE_NONE);
-            Dialog_Say(fieldSystem, DIALOG_INSERT_0 " got back up\nwith 1 HP.");
-            r->step = R_LAST;
-        }
-        if (r->friend && sInfo.ordinary && !TrainerFlagCheck(saveData, sInfo.trainer1)) {
-            TrainerFlagSet(saveData, sInfo.trainer1);
-            if (!(sInfo.trainer2 == 0 || sInfo.trainer2 == sInfo.trainer1)) {
-                TrainerFlagSet(saveData, sInfo.trainer2);
-            }
-            if (r->step == R_END) {
-                Dialog_Say(fieldSystem, "This trainer now counts as beaten\nin your game too.");
-                r->step = R_LAST;
-            }
+            Tell(fieldSystem, r, R_FRIEND, DIALOG_INSERT_0 " got back up\nwith 1 HP.");
         }
         break;
-    case R_LAST:
+    case R_FRIEND:
+        r->step = R_END;
+        if (r->friend && sInfo.ordinary) {
+            if (!TrainerFlagCheck(saveData, sInfo.trainer1)) {
+                TrainerFlagSet(saveData, sInfo.trainer1);
+                if (!(sInfo.trainer2 == 0 || sInfo.trainer2 == sInfo.trainer1)) {
+                    TrainerFlagSet(saveData, sInfo.trainer2);
+                }
+                Tell(fieldSystem, r, R_END, "This trainer now counts as beaten\nin your game too.");
+            }
+        } else if (r->friend) {
+            mp_story_follow(fieldSystem, &sInfo.story, sInfo.mapNumber == fieldSystem->location->mapId, &r->story);
+            r->step = R_BADGE;
+        }
+        break;
+    case R_BADGE:
+        r->step = R_ITEM;
+        if (r->story.badge >= 0) {
+            PlayFanfare(SEQ_ME_BADGE);
+            sFanfare = TRUE;
+            Tell(fieldSystem, r, R_ITEM, "You received the\n%s BADGE!", mp_story_badge_name(r->story.badge));
+        }
+        break;
+    case R_ITEM:
+        if (r->itemsTold < r->story.itemCount) {
+            String *name = String_New(40, HEAP_ID_FIELD1);
+            GetItemNameIntoString(name, r->story.item[r->itemsTold], HEAP_ID_FIELD1);
+            Dialog_SetInsert(0, String_cstr(name));
+            String_Delete(name);
+            PlayFanfare(SEQ_ME_ITEM);
+            sFanfare = TRUE;
+            Tell(fieldSystem, r, R_ITEM, "You received " DIALOG_INSERT_0 "\n(x%d)!", r->story.quantity[r->itemsTold]);
+            r->itemsTold++;
+        } else {
+            r->step = R_STORY;
+        }
+        break;
+    case R_STORY:
+        r->step = R_END;
+        if (r->story.outcome == STORY_GOES_ON) {
+            Tell(fieldSystem, r, R_END, "This battle now counts as won\nin your game too.");
+        } else if (r->story.outcome == STORY_ELSEWHERE) {
+            Tell(fieldSystem, r, R_END, "Your own story is at another point:\nthis battle does not change it.");
+        }
+        break;
+    case R_TOLD_STORY:
         if (Confirmed()) {
-            r->step = R_END;
+            r->step = r->after;
         }
         break;
     case R_END:
@@ -583,7 +760,7 @@ void mp_coop_join(TaskManager *taskManager) {
 /* ---------------------------------------------------------------- the owner */
 
 enum {
-    O_ASK, O_ASKED, O_YESNO, O_WAIT, O_LINK, O_BATTLE, O_UNLINK, O_REWARD, O_NOTE, O_ALONE, O_END,
+    O_ASK, O_ASKED, O_YESNO, O_WAIT, O_PREPARE, O_LINK, O_BATTLE, O_UNLINK, O_REWARD, O_NOTE, O_ALONE, O_END,
 };
 
 typedef struct {
@@ -593,6 +770,7 @@ typedef struct {
     u32 *winFlag;
     int friend;
     BOOL linked, ordinary;
+    StoryPoint story;
 } Owner;
 
 /* The scripts all trainers share, not one written for this trainer. */
@@ -619,6 +797,7 @@ static void FillInfo(FieldSystem *fieldSystem, const Owner *o) {
     sInfo.weather = setup->weatherType;
     sInfo.ordinary = o->ordinary;
     sInfo.harmless = o->a4 != 0;
+    sInfo.story = o->story;
     BattleSetup_Delete(setup);
 }
 
@@ -661,8 +840,8 @@ static BOOL Task_Owner(TaskManager *taskManager) {
             players[1] = o->friend;
             mp_link_start(players, 2, &sInfo, sizeof sInfo);
             Dialog_Say(fieldSystem, "%s joins you!", mp_link_name(o->friend));
-            mp_link_connect(taskManager, &o->linked);
-            o->step = O_LINK;
+            mp_coop_prepare(taskManager);
+            o->step = O_PREPARE;
         } else if (!open) {
             mp_link_cancel();
             Dialog_Say(fieldSystem, "Nobody can come now.\nYou fight alone!");
@@ -671,6 +850,11 @@ static BOOL Task_Owner(TaskManager *taskManager) {
             mp_link_cancel();
             o->step = O_ALONE;
         }
+        break;
+    case O_PREPARE:
+        Dialog_Say(fieldSystem, "Connecting... Please wait.");
+        mp_link_connect(taskManager, &o->linked);
+        o->step = O_LINK;
         break;
     case O_LINK:
         if (!o->linked) {
@@ -737,6 +921,7 @@ BOOL pc_mp_coop_offer(TaskManager *taskManager, u32 trainer1, u32 trainer2, u32 
     o->heapID = heapID;
     o->winFlag = winFlag;
     o->ordinary = IsOrdinaryTrainer(taskManager);
+    mp_story_mark(taskManager, trainer1, &o->story);
     TaskManager_Call(taskManager, Task_Owner, o);
     return TRUE;
 }

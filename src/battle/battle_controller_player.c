@@ -409,7 +409,11 @@ static void BattleControllerPlayer_SelectionScreenInput(BattleSystem *battleSyst
                             ctx->selectionState[battlerId] = SSI_STATE_END;
                             ctx->selectionNextState[battlerId] = SSI_STATE_13;
                             ctx->playerActions[battlerId].command = CONTROLLER_COMMAND_CATCHING_CONSTEST_THROW_BALL;
+#ifdef PLATFORM_PC
+                        } else if ((BattleSystem_GetBattleType(battleSystem) & (BATTLE_TYPE_LINK | BATTLE_TYPE_FRONTIER)) && !pc_mp_coop_battle()) {
+#else
                         } else if (BattleSystem_GetBattleType(battleSystem) & (BATTLE_TYPE_LINK | BATTLE_TYPE_FRONTIER)) {
+#endif
                             msg.id = msg_0197_00593; // Items can't be used here
                             msg.tag = TAG_NONE;
                             BattleController_EmitPrintSelectionMessage(battleSystem, battlerId, msg);
@@ -1752,6 +1756,14 @@ static void BattleControllerPlayer_ItemInput(BattleSystem *battleSystem, BattleC
             break;
         }
         ctx->itemTemp = ctx->trainerAIData.usedItem[ctx->battlerIdAttacker >> 1];
+#ifdef PLATFORM_PC
+    } else if (pc_mp_coop_battle()) {
+        pc_mp_coop_item_input(battleSystem, ctx);
+        ctx->command = CONTROLLER_COMMAND_RUN_SCRIPT;
+        ctx->commandNext = CONTROLLER_COMMAND_40;
+        ctx->moveStatusFlag |= MOVE_STATUS_NO_MORE_WORK;
+        return;
+#endif
     } else {
         switch (item->page) {
         case BTLPOCKETLIST_HP_PP_RESTORE:

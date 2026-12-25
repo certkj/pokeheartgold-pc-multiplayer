@@ -76,6 +76,12 @@ static void SetText(String *string, const char *text) {
     CopyU16ArrayToString(string, chars);
 }
 
+String *Dialog_NewString(const char *text, enum HeapID heapID) {
+    String *string = String_New(200, heapID);
+    SetText(string, text);
+    return string;
+}
+
 BOOL Dialog_Printed(void) {
     return !sBoxOpen || DialogBox_IsPrintFinished(sPrinter);
 }

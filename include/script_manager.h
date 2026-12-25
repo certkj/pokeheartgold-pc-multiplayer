@@ -46,6 +46,9 @@ BOOL TrainerNumIsDouble(u32 trainer);
 BOOL TrainerFlagCheck(SaveData *saveData, u32 trno);
 void TrainerFlagSet(SaveData *saveData, u32 trno);
 void TrainerFlagClear(SaveData *saveData, u32 trno);
+#ifdef PLATFORM_PC
+int pc_ScriptBank(u16 scriptId, u32 mapId);
+#endif
 u16 HiddenItemScriptNoToFlagId(u16 script);
 u16 HiddenItemScriptNoToHiddenItemIdx(u16 script);
 u8 HiddenItemScriptNoToUnk3(u16 script);

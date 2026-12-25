@@ -209,6 +209,18 @@ u16 LoadScriptsAndMessagesByMapId(FieldSystem *fieldSystem, ScriptContext *ctx, 
     }
 }
 
+#ifdef PLATFORM_PC
+// The bank LoadScriptsAndMessagesByMapId takes a script from (mp_story.c).
+int pc_ScriptBank(u16 scriptId, u32 mapId) {
+    for (int i = 0; i < NELEMS(sScriptBankMapping); i++) {
+        if (scriptId >= sScriptBankMapping[i].scriptIdLo) {
+            return sScriptBankMapping[i].scriptBank;
+        }
+    }
+    return scriptId >= 1 ? MapHeader_GetScriptsBank(mapId) : -1;
+}
+#endif
+
 void LoadScriptsAndMessagesParameterized(FieldSystem *fieldSystem, ScriptContext *ctx, int scriptBank, u32 msgBank) {
     ctx->mapScripts = AllocAndReadWholeNarcMemberByIdPair(NARC_fielddata_script_scr_seq, scriptBank, HEAP_ID_FIELD2);
     ctx->msgdata = NewMsgDataFromNarc(MSGDATA_LOAD_LAZY, NARC_msgdata_msg, msgBank, HEAP_ID_FIELD2);
