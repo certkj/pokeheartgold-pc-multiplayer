@@ -59,6 +59,11 @@ disposition des écrans, **F10** fermer/ouvrir le couvercle (veille), **F11**
 plein écran, **Échap** quitter. Réinitialisation : L+R+Start+Select, comme
 sur la console.
 
+**Zone de réglages** (en bas à droite, à la souris) : volume, vitesse des
+dialogues (`Fast` par défaut), Exp. All (toute l'équipe gagne de l'expérience,
+activé par défaut), plein écran, liste des touches, jeu en ligne. Les choix sont
+gardés dans `config.ini`.
+
 Tout se change dans `config.ini` (touches, manette, raccourcis, vitesse de
 l'avance rapide, plein écran, disposition `large_top` / `stacked` /
 `side_by_side`, étirement, taille de fenêtre, filtre d'image).
@@ -126,7 +131,21 @@ Backspace = Select, mouse = touch screen. Gamepads use Nintendo positions
 toggle, F6 multiplayer, M mute, F12 screenshot, F9 screen layout, F10 lid (sleep), F11
 fullscreen, Esc quit. Soft reset: L+R+Start+Select.
 
-Everything is configurable in `config.ini`.
+### Settings area
+
+At the bottom right, with the mouse:
+
+- **Settings**: volume, dialogue speed (`Fast` by default; `Original` follows
+  TEXT SPEED in the game's options), Exp. All, full screen.
+- **Controls**: the keys, as they are set in `config.ini`.
+- **Online**: name, server, password, who is online.
+
+**Exp. All** (on by default): each Pokemon that fought gets all the Exp. Points,
+the rest of the team half of them. A held Exp. Share then adds nothing.
+
+Choices are kept in `config.ini`, where everything else can be set too. With the
+other screen layouts (F9) there is no room for this area: F6 shows it over the
+top screen.
 
 ### Limitations
 

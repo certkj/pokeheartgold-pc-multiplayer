@@ -1,4 +1,4 @@
-# Native PC port: builds the game on Windows, Linux and macOS (x86_64).
+# Native PC port: builds the game on Windows and Linux (x86_64).
 # No game data is used or produced here: the PC executable needs the player's
 # own ROM at run time (see docs/pc_port/README_PC.md).
 name: PC port
@@ -16,14 +16,12 @@ jobs:
       fail-fast: false
       matrix:
         version: [HEARTGOLD, SOULSILVER]   # two games, two executables
-        name: [windows, linux, macos]
+        name: [windows, linux]
         include:
           - name: windows
             os: windows-latest
           - name: linux
             os: ubuntu-latest
-          - name: macos
-            os: macos-15-intel    # Intel runner: the port targets x86_64
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -51,10 +49,6 @@ jobs:
           sudo apt-get install -y clang lld ninja-build cmake python3 \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
             libgl1-mesa-dev libasound2-dev libpulse-dev libudev-dev
-
-      - name: Toolchain (macOS)
-        if: matrix.name == 'macos'
-        run: brew install ninja
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DPHG_GAME_VERSION=${{ matrix.version }}

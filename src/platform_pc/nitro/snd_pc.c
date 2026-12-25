@@ -27,9 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define sinf   __builtin_sinf
 #define powf   __builtin_powf
-#define log10f __builtin_log10f
 
 #define PLAYERS   16
 #define TRACKS    32
@@ -39,6 +37,7 @@
 /* ARM7 sound frame: 2728 * 64 cycles of the 33.51 MHz bus -> ~192 Hz */
 #define FRAME_SEC (2728.0f * 64.0f / 33513982.0f)
 #define ARM7_CLOCK 16756991.0f
+#define ENV_MIN    (-92544)   /* silence: -723 (1/10 dB) * 128 */
 
 /* --------------------------------------------------------------- data */
 
@@ -123,92 +122,91 @@ static BOOL find_inst(const u8 *bank, int prg, int key, Inst *out) {
     }
 }
 
-/* volume 0..127 -> dB, the "decibel square" curve of the driver */
-static float vol_db(int v) {
-    if (v <= 0) return -96.0f;
-    if (v > 127) v = 127;
-    return (float)gPcSndDecibelSquareTable[v] / 10.0f;
-}
-
 /* --------------------------------------------------------------- state */
 
-typedef struct Channel {
-    BOOL active, locked, direct;
+/* What the 16 hardware channels do (GBATEK "DS Sound"). */
+typedef struct {
+    BOOL active;
     int  type;          /* 1 PCM, 2 PSG, 3 noise */
-    /* sample source */
     const u8 *data;
     int  format;        /* 0 PCM8, 1 PCM16, 2 ADPCM */
     BOOL loop;
     u32  loopStart, length;   /* in samples */
     double pos;
-    float baseRate;     /* Hz at the root key */
     int  duty;
     u16  lfsr;
-    /* ADPCM decoder */
     int  adpcmPred, adpcmIdx, adpcmPos;
     int  adpcmLoopPred, adpcmLoopIdx;
     BOOL adpcmLoopSaved;
     s16  adpcmSample;
-    /* note */
-    int  key, rootKey, velocity;
-    s32  noteLength;    /* seq ticks, -1 = until released */
-    int  track;         /* owning track, -1 = none/direct */
-    int  priority;
-    int  instPan;
-    /* envelope (1/128 dB) */
-    int  envStage;      /* 0 attack 1 decay 2 sustain 3 release */
-    s32  envLevel;
-    int  attackRate, decayRate, sustainLevel, releaseRate;
-    /* sweep / portamento */
-    s32  sweepPitch, sweepLength, sweepCounter;
-    /* LFO */
-    int  lfoDelay, lfoCounter;
-    /* direct channel parameters */
-    int  dVolume, dShift, dTimer, dPan;
-    /* mixing results (computed per frame) */
-    float gainL, gainR, step;
-} Channel;
+    int  volume, shift, timer, pan;   /* registers */
+    float gainL, gainR;
+    double step;        /* source samples per output sample */
+} HwChannel;
 
-typedef struct {
-    const u8 *ptr;
-    int count;          /* loop count, 0 = infinite */
-} StackEntry;
+struct Track;
+
+typedef struct { u8 target, speed, depth, range; u16 delay; } LfoParam;
+
+/* What the driver plays on them. */
+typedef struct Channel {
+    int  id;
+    BOOL active, start, autoSweep;
+    int  type;
+    int  envStage;      /* 0 attack 1 decay 2 sustain 3 release */
+    s32  envLevel;      /* 1/10 dB * 128 */
+    int  attackRate, decayRate, sustain, releaseRate;
+    int  key, rootKey, velocity;
+    int  instPan;       /* -64..63 */
+    int  userDecay, userDecay2, userPitch, userPan, panRange;
+    LfoParam lfo;
+    u16  lfoDelay, lfoCounter;
+    s16  sweepPitch;
+    s32  sweepLength, sweepCounter;
+    s32  length;        /* sequencer ticks, -1 = until released */
+    u8   priority;
+    int  volume;        /* SND_CalcChannelVolume: volume | shift << 8 */
+    int  waveTimer;
+    const u8 *wave;     /* wave header, or NULL */
+    int  duty;
+    struct Track *track;       /* NULL once let go */
+    struct Channel *next;      /* same track */
+} Channel;
 
 typedef struct Track {
     BOOL active;
-    int  player;
-    const u8 *base, *cur;
-    StackEntry stack[3];
-    int  sp;
+    const u8 *base, *cur;      /* cur NULL: allocated, not started */
+    const u8 *callPos[3];
+    u8   loopCount[3];
+    int  depth;
     s32  wait;
-    BOOL noteWait, tie, mute;
-    int  prg, vol, vol2, pan, transpose, bend, bendRange, priority;
+    BOOL noteWait, noteFinishWait, tie, mute, porta, cond, ownChannels;
+    int  prg, vol, vol2, pan, extraPan, bend, bendRange, extraPitch, transpose, priority;
     int  attack, decay, sustain, release;   /* 255 = instrument's */
-    BOOL portaOn;
     int  portaKey, portaTime;
-    int  modDepth, modSpeed, modType, modRange, modDelay;
+    LfoParam mod;
     s16  sweep;
-    BOOL cond;
-    u32  chMask;        /* allocatable channels */
-    int  extraPitch;    /* SND_SetTrackPitch */
-    int  extraPan;      /* SND_SetTrackPan */
+    u32  chMask;
+    Channel *channels;
 } Track;
 
 typedef struct Player {
-    BOOL active, prepared, paused;
+    BOOL active, started, paused;
     const u8 *bank;
     int  tracks[16];    /* indexes in s_tracks, -1 */
     int  tempo, tempoRatio, tempoCounter;
-    int  volume;        /* SND_SetPlayerVolume: 1/10 dB (0 = full) */
-    int  seqVolume;     /* 0xC2 */
+    int  volume;        /* 0xC2, 0..127 */
+    int  fader;         /* SND_SetPlayerVolume, 1/10 dB */
     int  priority;
     s16  vars[16];
 } Player;
 
+static HwChannel s_hw[CHANNELS];
 static Channel s_ch[CHANNELS];
 static Track   s_tracks[TRACKS];
 static Player  s_players[PLAYERS];
 static s16     s_globalVars[16];
+static u32     s_weakLock, s_strongLock;
 static int     s_masterVolume = 127;
 static int     s_masterPan = -1;     /* SND_SetMasterPan: -1 = stereo, else every channel's pan (mono option) */
 static float   s_frameAccum;
@@ -217,7 +215,7 @@ static u32     s_tag;
 
 typedef struct {
     BOOL active;
-    double period, next;   /* seconds */
+    double tick, period, next;   /* seconds */
     void (*callback)(void *);
     void *arg;
     int pending;           /* callbacks to run on the game thread */
@@ -225,83 +223,43 @@ typedef struct {
 static Alarm s_alarms[ALARMS];
 static double s_time;      /* seconds of audio produced */
 
-/* ------------------------------------------------------------ helpers */
+/* --------------------------------------------------- hardware channels */
 
-static u32 rnd(void) {
-    s_rand = s_rand * 1664525u + 1013904223u;
-    return s_rand >> 16;
+/* Registers -> mixing gains. 127 counts as 128, like the hardware. */
+static void hw_apply(HwChannel *h) {
+    static const float shift_div[4] = { 1.0f, 2.0f, 4.0f, 16.0f };
+    int v = h->volume >= 127 ? 128 : h->volume, p = s_masterPan >= 0 ? s_masterPan : h->pan;
+    float g = (float)v / 128.0f / shift_div[h->shift & 3];
+    p = p >= 127 ? 128 : p < 0 ? 0 : p;
+    h->gainL = g * (float)(128 - p) / 128.0f;
+    h->gainR = g * (float)p / 128.0f;
+    h->step = ARM7_CLOCK / (double)(h->timer > 0 ? h->timer : 1) / OUT_RATE;
 }
 
-static u32 read_varlen(const u8 **pp) {
-    u32 v = 0;
-    u8 b;
-    do {
-        b = *(*pp)++;
-        v = (v << 7) | (b & 0x7F);
-    } while (b & 0x80);
-    return v;
-}
-
-static int attack_rate(int a) {
-    static const u8 tbl[19] = { 0, 1, 5, 14, 26, 38, 51, 63, 73, 84, 92, 100, 109, 116, 123, 127, 132, 137, 143 };
-    /* 109..127 come from a table indexed by 127 - a (127 = instant) */
-    if (a >= 109) return tbl[127 - (a > 127 ? 127 : a)];
-    return 255 - a;
-}
-
-static int decay_rate(int d) {
-    if (d == 127) return 0xFFFF;
-    if (d == 126) return 0x3C00;
-    if (d < 50) return d * 2 + 1;
-    return 0x1E00 / (126 - d);
-}
-
-static s32 sustain_level(int s) {
-    return (s32)(vol_db(s) * 128.0f);
-}
-
-#define ENV_MIN (-92544)
-
-/* ------------------------------------------------------------ channels */
-
-static void channel_stop(Channel *c) {
-    c->active = FALSE;
-    c->track = -1;
-}
-
-static void channel_release(Channel *c) {
-    if (c->active && c->envStage != 3) {
-        c->envStage = 3;
-    }
-}
-
-static int alloc_channel(u32 mask, int type, int prio) {
-    if (type == 2) mask &= 0x3F00;       /* PSG: 8-13 */
-    else if (type == 3) mask &= 0xC000;  /* noise: 14-15 */
-    int best = -1;
-    for (int i = 0; i < CHANNELS; i++) {
-        if (!(mask & (1u << i)) || s_ch[i].locked) continue;
-        if (!s_ch[i].active) return i;
-    }
-    /* steal the lowest priority (released first) */
-    int bestScore = 0x7FFFFFFF;
-    for (int i = 0; i < CHANNELS; i++) {
-        if (!(mask & (1u << i)) || s_ch[i].locked || s_ch[i].direct) continue;
-        int score = s_ch[i].priority * 4 + (s_ch[i].envStage == 3 ? 0 : 2);
-        if (score < bestScore && s_ch[i].priority <= prio) {
-            bestScore = score;
-            best = i;
-        }
-    }
-    return best;
-}
-
-static void adpcm_reset(Channel *c) {
+static void adpcm_reset(HwChannel *c) {
     c->adpcmPred = (s16)rd16(c->data);
     c->adpcmIdx = c->data[2] & 0x7F;
+    if (c->adpcmIdx > 88) c->adpcmIdx = 88;
     c->adpcmPos = 0;
     c->adpcmSample = (s16)c->adpcmPred;
     c->adpcmLoopSaved = FALSE;
+}
+
+/* loop start and length in 32-bit words, as in the registers */
+static void hw_setup_pcm(HwChannel *h, const u8 *data, int format, BOOL loop, u32 loopWords, u32 lenWords) {
+    memset(h, 0, sizeof *h);
+    u32 words = loopWords + lenWords;
+    h->type = 1;
+    h->format = format;
+    h->data = data;
+    h->loop = loop;
+    if (format == 0) { h->length = words * 4; h->loopStart = loopWords * 4; }
+    else if (format == 1) { h->length = words * 2; h->loopStart = loopWords * 2; }
+    else {   /* the first word is the decoder's start state */
+        h->length = words > 0 ? (words - 1) * 8 : 0;
+        h->loopStart = loopWords > 0 ? (loopWords - 1) * 8 : 0;
+        adpcm_reset(h);
+    }
 }
 
 static const s16 s_adpcmStep[89] = {
@@ -313,7 +271,7 @@ static const s16 s_adpcmStep[89] = {
 };
 static const s8 s_adpcmIndex[8] = { -1, -1, -1, -1, 2, 4, 6, 8 };
 
-static void adpcm_step(Channel *c) {
+static void adpcm_step(HwChannel *c) {
     if (c->loop && !c->adpcmLoopSaved && (u32)c->adpcmPos == c->loopStart) {
         c->adpcmLoopPred = c->adpcmPred;
         c->adpcmLoopIdx = c->adpcmIdx;
@@ -336,35 +294,35 @@ static void adpcm_step(Channel *c) {
 }
 
 /* One output sample of a channel, in -1..1. */
-static float channel_sample(Channel *c) {
+static float channel_sample(HwChannel *c) {
     float v = 0;
-    if (c->type == 2) {          /* PSG square, 8 steps */
+    if (c->type == 2) {          /* PSG square, 8 steps; duty 7 is always low */
         int phase = (int)c->pos & 7;
-        v = phase <= c->duty ? 1.0f : -1.0f;
+        v = c->duty < 7 && phase >= 7 - c->duty ? 1.0f : -1.0f;
         c->pos += c->step;
         if (c->pos >= 8.0) c->pos -= 8.0 * (int)(c->pos / 8.0);
-        return v * 0.5f;
+        return v;
     }
     if (c->type == 3) {          /* noise */
-        int n = (int)c->pos;
         c->pos += c->step;
-        int adv = (int)c->pos - n;
+        int adv = (int)c->pos;
+        c->pos -= adv;
         while (adv-- > 0) {
             u16 bit = c->lfsr & 1;
             c->lfsr >>= 1;
             if (bit) c->lfsr ^= 0x6000;
         }
-        return (c->lfsr & 1) ? 0.5f : -0.5f;
+        return (c->lfsr & 1) ? -1.0f : 1.0f;
     }
     u32 i = (u32)c->pos;
     if (i >= c->length) {
         if (!c->loop || c->length <= c->loopStart) {
-            channel_stop(c);
+            c->active = FALSE;
             return 0;
         }
         u32 span = c->length - c->loopStart;
         double over = c->pos - (double)c->length;
-        c->pos = (double)c->loopStart + (over - span * (int)(over / span));
+        c->pos = (double)c->loopStart + (over - (double)span * (int)(over / span));
         i = (u32)c->pos;
         if (c->format == 2 && c->adpcmLoopSaved) {
             c->adpcmPred = c->adpcmLoopPred;
@@ -387,460 +345,569 @@ static float channel_sample(Channel *c) {
     return v;
 }
 
-/* ------------------------------------------------------------ notes */
+/* ------------------------------------------------------------- driver */
+/* From here to sound_frame(): the rules of the ARM7 driver of NitroSDK
+ * (SND_exChannel, SND_seq, SND_bank), volumes in 1/10 dB. */
 
-static void start_note(Track *t, Player *pl, int key, int vel, s32 length) {
-    Inst in;
-    if (!find_inst(pl->bank, t->prg, key, &in)) {
-        return;
-    }
-    int type = in.type == 4 ? 1 : in.type;
-    if (type < 1 || type > 3) return;
-
-    Channel *c = NULL;
-    int ti = (int)(t - s_tracks);
-    if (t->tie) {
-        for (int i = 0; i < CHANNELS; i++) {
-            if (s_ch[i].active && s_ch[i].track == ti && s_ch[i].envStage != 3) {
-                c = &s_ch[i];
-                c->key = key;
-                c->velocity = vel;
-                c->noteLength = length;
-                return;
-            }
-        }
-    }
-    int prio = pl->priority + t->priority;
-    if (prio > 255) prio = 255;
-    int idx = alloc_channel(t->chMask, type, prio);
-    if (idx < 0) return;
-    c = &s_ch[idx];
-    memset(c, 0, sizeof *c);
-    c->active = TRUE;
-    c->type = type;
-    c->track = ti;
-    c->priority = prio;
-    c->key = key;
-    c->rootKey = in.rootKey;
-    c->velocity = vel;
-    c->noteLength = length;
-    c->instPan = in.pan;
-    c->lfsr = 0x7FFF;
-    if (type == 1) {
-        const u8 *arcLink = pl->bank + 0x18 + (u32)in.waveArc * 8;
-        const u8 *arc = (const u8 *)(uintptr_t)rd32(arcLink);
-        const u8 *w = wave_address(arc, in.wave);
-        if (w == NULL) { c->active = FALSE; return; }
-        c->format = w[0];
-        c->loop = w[1];
-        u16 timer = rd16(w + 4);
-        u32 loopStartWords = rd16(w + 6);
-        u32 loopLenWords = rd32(w + 8);
-        c->data = w + 12;
-        /* the wave's timer is the sample period in ARM7 clocks */
-        c->baseRate = ARM7_CLOCK / (float)(timer ? timer : 1);
-        u32 words = loopStartWords + loopLenWords;
-        if (c->format == 0) { c->length = words * 4; c->loopStart = loopStartWords * 4; }
-        else if (c->format == 1) { c->length = words * 2; c->loopStart = loopStartWords * 2; }
-        else { c->length = (words - 1) * 8; c->loopStart = loopStartWords > 0 ? (loopStartWords - 1) * 8 : 0; adpcm_reset(c); }
-    } else {
-        /* PSG / noise: one duty step (or LFSR clock) every 8006 ARM7 clocks at the
-           root key, i.e. a 261.6 Hz square wave (C4) */
-        if (type == 2) c->duty = in.wave;
-        c->baseRate = ARM7_CLOCK / 8006.0f;
-    }
-    int a = t->attack != 255 ? t->attack : in.attack;
-    int d = t->decay != 255 ? t->decay : in.decay;
-    int s = t->sustain != 255 ? t->sustain : in.sustain;
-    int r = t->release != 255 ? t->release : in.release;
-    c->attackRate = attack_rate(a);
-    c->decayRate = decay_rate(d);
-    c->sustainLevel = sustain_level(s);
-    c->releaseRate = decay_rate(r);
-    c->envStage = 0;
-    c->envLevel = ENV_MIN;
-    c->lfoDelay = t->modDelay;
-    /* sweep: explicit sweep pitch plus portamento from the previous key */
-    c->sweepPitch = t->sweep;
-    if (t->portaOn) {
-        c->sweepPitch += (t->portaKey - key) * 64;
-    }
-    c->sweepLength = t->portaTime > 0 ? t->portaTime * t->portaTime * (c->sweepPitch < 0 ? -c->sweepPitch : c->sweepPitch) >> 11
-                                      : length;
-    c->sweepCounter = 0;
-    t->portaKey = key;
+static u32 rnd(void) {
+    s_rand = s_rand * 0x19660Du + 0x3C6EF35Fu;
+    return s_rand >> 16;
 }
 
-/* ------------------------------------------------------------ tracks */
+static int decibel(int v) {
+    return gPcSndDecibelSquareTable[v < 0 ? 0 : v > 127 ? 127 : v];
+}
 
-static void track_init(Track *t, int player, const u8 *base, const u8 *cur) {
+static int attack_rate(int a) {
+    static const u8 tbl[19] = { 0, 1, 5, 14, 26, 38, 51, 63, 73, 84, 92, 100, 109, 116, 123, 127, 132, 137, 143 };
+    if (a >= 109) return tbl[127 - (a > 127 ? 127 : a)];
+    return 255 - a;
+}
+
+static int release_rate(int d) {
+    if (d == 127) return 0xFFFF;
+    if (d == 126) return 0x3C00;
+    if (d < 50) return d * 2 + 1;
+    return d > 127 ? 0xFFFF : 0x1E00 / (126 - d);
+}
+
+/* 0..127 -> a sine period, -127..127 */
+static int sine(int i) {
+    static const s8 quarter[33] = { 0, 6, 12, 19, 25, 31, 37, 43, 49, 54, 60, 65, 71, 76, 81, 85, 90,
+                                    94, 98, 102, 106, 109, 112, 115, 117, 120, 122, 123, 125, 126, 126, 127, 127 };
+    if (i < 32) return quarter[i];
+    if (i < 64) return quarter[64 - i];
+    if (i < 96) return -quarter[i - 64];
+    return -quarter[128 - i];
+}
+
+static void lfo_init(LfoParam *p) {
+    *p = (LfoParam){ .target = 0, .speed = 16, .depth = 0, .range = 1, .delay = 0 };
+}
+
+/* The channel leaves its track, which must not touch it any more. */
+static void channel_let_go(Channel *c) {
+    if (c->track == NULL) return;
+    for (Channel **pp = &c->track->channels; *pp != NULL; pp = &(*pp)->next) {
+        if (*pp == c) { *pp = c->next; break; }
+    }
+    c->track = NULL;
+    c->next = NULL;
+}
+
+static void channel_end(Channel *c) {
+    channel_let_go(c);
+    c->active = FALSE;
+    c->priority = 0;
+    c->volume = 0;
+}
+
+static Channel *alloc_channel(u32 mask, int prio, BOOL useWeaklyLocked, Track *t) {
+    static const u8 order[CHANNELS] = { 4, 5, 6, 7, 2, 0, 3, 1, 8, 9, 10, 11, 14, 12, 15, 13 };
+    static const u8 shift[4] = { 0, 1, 2, 4 };
+    mask &= ~s_strongLock;
+    if (!useWeaklyLocked) mask &= ~s_weakLock;
+    Channel *best = NULL;
+    for (int i = 0; i < CHANNELS; i++) {
+        Channel *c = &s_ch[order[i]];
+        if (!(mask & (1u << order[i]))) continue;
+        if (best != NULL) {
+            if (c->priority > best->priority) continue;
+            if (c->priority == best->priority &&
+                ((c->volume & 0xFF) << 4) >> shift[c->volume >> 8 & 3] >=
+                    ((best->volume & 0xFF) << 4) >> shift[best->volume >> 8 & 3]) continue;
+        }
+        best = c;
+    }
+    if (best == NULL || prio < best->priority) return NULL;
+    channel_let_go(best);
+    int id = best->id;
+    memset(best, 0, sizeof *best);
+    best->id = id;
+    s_hw[id].active = FALSE;
+    best->priority = (u8)prio;
+    best->volume = 127;
+    best->autoSweep = TRUE;
+    best->panRange = 127;
+    lfo_init(&best->lfo);
+    best->track = t;
+    return best;
+}
+
+static BOOL note_on(Channel *c, int key, int vel, s32 length, const u8 *bank, const Inst *in) {
+    int release = in->release;
+    if (release == 255) {
+        length = -1;
+        release = 0;
+    }
+    c->type = in->type == 4 ? 1 : in->type;
+    if (c->type == 1) {
+        if (in->type == 4) c->wave = (const u8 *)(uintptr_t)((u32)in->wave | (u32)in->waveArc << 16);
+        else if (in->waveArc < 4) c->wave = wave_address((const u8 *)(uintptr_t)rd32(bank + 0x18 + (u32)in->waveArc * 8), in->wave);
+        if (c->wave == NULL) return FALSE;
+        c->waveTimer = rd16(c->wave + 4);
+    } else if (c->type == 2) {
+        if (c->id < 8 || c->id > 13) return FALSE;
+        c->duty = in->wave & 7;
+        c->waveTimer = 8006;   /* 8 steps at 261.6 Hz: C4 */
+    } else if (c->type == 3) {
+        if (c->id < 14) return FALSE;
+        c->waveTimer = 8006;
+    } else {
+        return FALSE;
+    }
+    c->envLevel = ENV_MIN;
+    c->envStage = 0;
+    c->length = length;
+    c->start = TRUE;
+    c->active = TRUE;
+    c->key = key;
+    c->rootKey = in->rootKey;
+    c->velocity = vel;
+    c->attackRate = attack_rate(in->attack);
+    c->decayRate = release_rate(in->decay);
+    c->sustain = in->sustain;
+    c->releaseRate = release_rate(release);
+    c->instPan = in->pan - 64;
+    return TRUE;
+}
+
+/* Track and player settings -> the channels of the track. A released note
+ * keeps the settings it had, only the fader still applies. */
+static void track_update_channels(Track *t, Player *pl, BOOL release) {
+    int volume = decibel(t->vol) + decibel(t->vol2) + decibel(pl->volume);
+    int pitch = ((t->bend * (t->bendRange << 6)) >> 7) + t->extraPitch;
+    int pan = t->pan + t->extraPan;
+    if (volume < -0x8000) volume = -0x8000;
+    pan = pan < -128 ? -128 : pan > 127 ? 127 : pan;
+    for (Channel *c = t->channels; c != NULL; c = c->next) {
+        c->userDecay2 = pl->fader;
+        if (c->envStage == 3) continue;
+        c->userDecay = volume;
+        c->userPitch = pitch;
+        c->userPan = pan;
+        c->lfo = t->mod;
+        if (c->length == 0 && release) {
+            c->priority = 1;
+            c->envStage = 3;
+        }
+    }
+}
+
+/* release: a rate 0..127, or -1 for the instrument's */
+static void track_release_channels(Track *t, Player *pl, int release) {
+    track_update_channels(t, pl, FALSE);
+    for (Channel *c = t->channels; c != NULL; c = c->next) {
+        if (!c->active) continue;
+        if (release >= 0) c->releaseRate = release_rate(release);
+        c->priority = 1;
+        c->envStage = 3;
+    }
+}
+
+static void track_free_channels(Track *t) {
+    while (t->channels != NULL) channel_let_go(t->channels);
+}
+
+static void track_init(Track *t) {
     memset(t, 0, sizeof *t);
     t->active = TRUE;
-    t->player = player;
-    t->base = base;
-    t->cur = cur;
     t->noteWait = TRUE;
+    t->cond = TRUE;
     t->vol = 127;
     t->vol2 = 127;
-    t->pan = 64;
     t->bendRange = 2;
     t->priority = 64;
     t->attack = t->decay = t->sustain = t->release = 255;
-    t->modSpeed = 16;
-    t->modRange = 1;
     t->portaKey = 60;
     t->chMask = 0xFFFF;
+    lfo_init(&t->mod);
 }
 
 static int alloc_track(void) {
     for (int i = 0; i < TRACKS; i++) {
-        if (!s_tracks[i].active) return i;
+        if (!s_tracks[i].active) {
+            track_init(&s_tracks[i]);
+            return i;
+        }
     }
     return -1;
 }
 
-static void track_release_channels(int ti, BOOL stop) {
-    for (int i = 0; i < CHANNELS; i++) {
-        if (s_ch[i].active && s_ch[i].track == ti) {
-            if (stop) channel_stop(&s_ch[i]);
-            else channel_release(&s_ch[i]);
-        }
-    }
+static Track *player_track(Player *pl, int n) {
+    return n >= 0 && n < 16 && pl->tracks[n] >= 0 ? &s_tracks[pl->tracks[n]] : NULL;
+}
+
+static void player_close_track(Player *pl, int n) {
+    Track *t = player_track(pl, n);
+    if (t == NULL) return;
+    track_release_channels(t, pl, -1);
+    track_free_channels(t);
+    t->active = FALSE;
+    pl->tracks[n] = -1;
+}
+
+static void player_stop(Player *pl) {
+    for (int i = 0; i < 16; i++) player_close_track(pl, i);
+    pl->active = FALSE;
 }
 
 static s16 *var_ptr(Player *pl, int n) {
     return n < 16 ? &pl->vars[n] : &s_globalVars[n & 15];
 }
 
-/* Runs the track until it waits. Returns FALSE when it ended. */
-static BOOL track_step(Track *t, Player *pl) {
-    int guard = 0;
-    while (t->wait <= 0) {
-        if (++guard > 10000) return FALSE;   /* runaway data */
-        const u8 *p = t->cur;
-        u8 cmd = *p++;
-        int argMode = 0;    /* 0 normal, 1 random, 2 variable, 3 if */
-        if (cmd == 0xA0 || cmd == 0xA1 || cmd == 0xA2) {
-            argMode = cmd == 0xA0 ? 1 : cmd == 0xA1 ? 2 : 3;
-            cmd = *p++;
-            if (argMode == 3 && !t->cond) {
-                argMode = 4;   /* skip the command */
-            }
-        }
-#define LAST_ARG(normal_expr, type_)                                                     \
-    (argMode == 1 ? (type_)(s16)(rd16(p) + rnd() % ((s16)rd16(p + 2) - (s16)rd16(p) + 1)) \
-     : argMode == 2 ? (type_)(*var_ptr(pl, p[0]))                                         \
-                    : (type_)(normal_expr))
-#define SKIP_LAST(n) (p += argMode == 1 ? 4 : argMode == 2 ? 1 : (n))
+/* ----------------------------------------------------- sequence commands */
 
+enum { ARG_U8, ARG_U16, ARG_VARLEN, ARG_RANDOM, ARG_VARIABLE };
+
+static int read_arg(Track *t, Player *pl, int type) {
+    const u8 *p = t->cur;
+    switch (type) {
+    case ARG_U8:
+        t->cur += 1;
+        return p[0];
+    case ARG_U16:
+        t->cur += 2;
+        return rd16(p);
+    case ARG_VARLEN: {
+        u32 v = 0;
+        u8 b;
+        do {
+            b = *t->cur++;
+            v = v << 7 | (b & 0x7F);
+        } while (b & 0x80);
+        return (int)v;
+    }
+    case ARG_RANDOM: {
+        int min = (s16)rd16(p), max = (s16)rd16(p + 2);
+        t->cur += 4;
+        return ((s32)(rnd() * (u32)(max - min + 1)) >> 16) + min;
+    }
+    default:
+        t->cur += 1;
+        return *var_ptr(pl, p[0]);
+    }
+}
+
+static u32 read24(Track *t) {
+    const u8 *p = t->cur;
+    t->cur += 3;
+    return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16;
+}
+
+static void play_note(Track *t, Player *pl, int key, int vel, s32 length) {
+    Channel *c = NULL;
+    if (t->tie && t->channels != NULL) {
+        c = t->channels;
+        c->key = key;
+        c->velocity = vel;
+    } else {
+        static const u32 masks[5] = { 0, 0xFFFF, 0x3F00, 0xC000, 0xFFFF };   /* PCM, PSG, noise, direct PCM */
+        Inst in;
+        if (!find_inst(pl->bank, t->prg, key, &in) || in.type < 1 || in.type > 4) return;
+        c = alloc_channel(masks[in.type] & t->chMask, pl->priority + t->priority, t->ownChannels, t);
+        if (c == NULL) return;
+        if (!note_on(c, key, vel, t->tie ? -1 : length > 0 ? length : -1, pl->bank, &in)) {
+            c->track = NULL;
+            c->priority = 0;
+            return;
+        }
+        c->next = t->channels;
+        t->channels = c;
+    }
+    if (t->attack != 255) c->attackRate = attack_rate(t->attack);
+    if (t->decay != 255) c->decayRate = release_rate(t->decay);
+    if (t->sustain != 255) c->sustain = t->sustain;
+    if (t->release != 255) c->releaseRate = release_rate(t->release);
+    c->sweepPitch = t->sweep;
+    if (t->porta) c->sweepPitch = (s16)(c->sweepPitch + (t->portaKey - key) * 64);
+    if (t->portaTime == 0) {
+        c->sweepLength = length > 0 ? length : -1;   /* over the note, in sequencer ticks */
+        c->autoSweep = FALSE;
+    } else {
+        int d = c->sweepPitch < 0 ? -c->sweepPitch : c->sweepPitch;
+        c->sweepLength = (t->portaTime * t->portaTime * d) >> 11;
+    }
+    c->sweepCounter = 0;
+}
+
+static void track_mute(Track *t, Player *pl, int mode) {
+    t->mute = mode != 0;
+    if (mode == 2) {
+        track_release_channels(t, pl, -1);
+    } else if (mode == 3) {
+        track_release_channels(t, pl, 127);
+        track_free_channels(t);
+    }
+}
+
+static void set_track_param(Track *t, Player *pl, int cmd, u8 v) {
+    switch (cmd) {
+    case 0xC0: t->pan = v - 64; break;
+    case 0xC1: t->vol = v; break;
+    case 0xC2: pl->volume = v; break;
+    case 0xC3: t->transpose = (s8)v; break;
+    case 0xC4: t->bend = (s8)v; break;
+    case 0xC5: t->bendRange = v; break;
+    case 0xC6: t->priority = v; break;
+    case 0xC7: t->noteWait = v & 1; break;
+    case 0xC8:
+        t->tie = v & 1;
+        track_release_channels(t, pl, -1);
+        track_free_channels(t);
+        break;
+    case 0xC9: t->portaKey = v + t->transpose; t->porta = TRUE; break;
+    case 0xCA: t->mod.depth = v; break;
+    case 0xCB: t->mod.speed = v; break;
+    case 0xCC: t->mod.target = v; break;
+    case 0xCD: t->mod.range = v; break;
+    case 0xCE: t->porta = v & 1; break;
+    case 0xCF: t->portaTime = v; break;
+    case 0xD0: t->attack = v; break;
+    case 0xD1: t->decay = v; break;
+    case 0xD2: t->sustain = v; break;
+    case 0xD3: t->release = v; break;
+    case 0xD4:
+        if (t->depth < 3) {
+            t->callPos[t->depth] = t->cur;
+            t->loopCount[t->depth++] = v;
+        }
+        break;
+    case 0xD5: t->vol2 = v; break;
+    case 0xD7: track_mute(t, pl, v); break;
+    default: break;   /* 0xD6: debug print */
+    }
+}
+
+static void set_variable(Track *t, s16 *var, int cmd, s16 v) {
+    switch (cmd) {
+    case 0xB0: *var = v; break;
+    case 0xB1: *var = (s16)(*var + v); break;
+    case 0xB2: *var = (s16)(*var - v); break;
+    case 0xB3: *var = (s16)(*var * v); break;
+    case 0xB4: if (v != 0) *var = (s16)(*var / v); break;
+    case 0xB5: *var = (s16)(v >= 0 ? *var * (1 << (v & 15)) : *var >> (-v & 15)); break;
+    case 0xB6: {
+        int n = v < 0 ? -v : v;
+        int r = (int)(rnd() * (u32)(n + 1) >> 16);
+        *var = (s16)(v < 0 ? -r : r);
+        break;
+    }
+    case 0xB8: t->cond = *var == v; break;
+    case 0xB9: t->cond = *var >= v; break;
+    case 0xBA: t->cond = *var > v; break;
+    case 0xBB: t->cond = *var <= v; break;
+    case 0xBC: t->cond = *var < v; break;
+    case 0xBD: t->cond = *var != v; break;
+    default: break;
+    }
+}
+
+/* One sequencer tick of a track. FALSE when it ends. */
+static BOOL track_tick(Track *t, Player *pl) {
+    for (Channel *c = t->channels; c != NULL; c = c->next) {
+        if (c->length > 0) c->length--;
+        if (!c->autoSweep && c->sweepCounter < c->sweepLength) c->sweepCounter++;
+    }
+    if (t->noteFinishWait) {
+        if (t->channels != NULL) return TRUE;
+        t->noteFinishWait = FALSE;
+    }
+    if (t->wait > 0 && --t->wait > 0) return TRUE;
+    for (int guard = 0; t->wait == 0 && !t->noteFinishWait; guard++) {
+        if (guard > 10000) return FALSE;   /* runaway data */
+        BOOL run = TRUE;
+        int arg = -1;   /* the prefixes replace the last argument */
+        int cmd = *t->cur++;
+        if (cmd == 0xA2) { cmd = *t->cur++; run = t->cond; }
+        if (cmd == 0xA0) { cmd = *t->cur++; arg = ARG_RANDOM; }
+        if (cmd == 0xA1) { cmd = *t->cur++; arg = ARG_VARIABLE; }
         if (cmd < 0x80) {   /* note */
-            int vel = *p++;
-            const u8 *q = p;
-            s32 len;
-            if (argMode == 1 || argMode == 2) { len = LAST_ARG(0, s32); SKIP_LAST(0); }
-            else { len = (s32)read_varlen(&q); p = q; }
-            t->cur = p;
-            if (argMode == 4) continue;
+            int vel = *t->cur++;
+            s32 len = read_arg(t, pl, arg >= 0 ? arg : ARG_VARLEN);
+            if (!run) continue;
             int key = cmd + t->transpose;
-            if (key < 0) key = 0;
-            if (key > 127) key = 127;
-            if (!t->mute) start_note(t, pl, key, vel, len > 0 ? len : -1);
-            if (t->noteWait) t->wait = len;
+            key = key < 0 ? 0 : key > 127 ? 127 : key;
+            if (!t->mute) play_note(t, pl, key, vel, len);
+            t->portaKey = key;
+            if (t->noteWait) {
+                t->wait = len;
+                t->noteFinishWait = len == 0;
+            }
             continue;
         }
-        switch (cmd) {
-        case 0x80: case 0x81: {
-            s32 v;
-            if (argMode == 1 || argMode == 2) { v = LAST_ARG(0, s32); SKIP_LAST(0); }
-            else v = (s32)read_varlen(&p);
-            t->cur = p;
-            if (argMode == 4) break;
+        switch (cmd & 0xF0) {
+        case 0x80: {
+            int v = read_arg(t, pl, arg >= 0 ? arg : ARG_VARLEN);
+            if (!run) break;
             if (cmd == 0x80) t->wait = v;
-            else t->prg = v;
+            else if (cmd == 0x81 && v < 0x10000) t->prg = v;
             break;
         }
-        case 0x93: {
-            int tn = p[0];
-            u32 off = p[1] | p[2] << 8 | p[3] << 16;
-            p += 4;
-            t->cur = p;
-            if (argMode == 4) break;
-            if (tn < 16 && pl->tracks[tn] < 0) {
-                int ni = alloc_track();
-                if (ni >= 0) {
-                    track_init(&s_tracks[ni], t->player, t->base, t->base + off);
-                    pl->tracks[tn] = ni;
+        case 0x90:
+            if (cmd == 0x93) {
+                int n = *t->cur++;
+                u32 off = read24(t);
+                Track *o = player_track(pl, n);
+                if (run && o != NULL && o != t) {
+                    track_release_channels(o, pl, -1);
+                    track_free_channels(o);
+                    o->base = t->base;
+                    o->cur = t->base + off;
                 }
-            } else if (tn < 16) {
-                Track *o = &s_tracks[pl->tracks[tn]];
-                o->cur = t->base + off;
+            } else if (cmd == 0x94) {
+                u32 off = read24(t);
+                if (run) t->cur = t->base + off;
+            } else if (cmd == 0x95) {
+                u32 off = read24(t);
+                if (run && t->depth < 3) {
+                    t->callPos[t->depth++] = t->cur;
+                    t->cur = t->base + off;
+                }
             }
             break;
-        }
-        case 0x94: {
-            u32 off = p[0] | p[1] << 8 | p[2] << 16;
-            p += 3;
-            t->cur = argMode == 4 ? p : t->base + off;
+        case 0xB0: {
+            int n = *t->cur++;
+            s16 v = (s16)read_arg(t, pl, arg >= 0 ? arg : ARG_U16);
+            if (run) set_variable(t, var_ptr(pl, n), cmd, v);
             break;
         }
-        case 0x95: {
-            u32 off = p[0] | p[1] << 8 | p[2] << 16;
-            p += 3;
-            if (argMode == 4 || t->sp >= 3) { t->cur = p; break; }
-            t->stack[t->sp].ptr = p;
-            t->stack[t->sp].count = 0;
-            t->sp++;
-            t->cur = t->base + off;
+        case 0xC0: case 0xD0: {
+            u8 v = (u8)read_arg(t, pl, arg >= 0 ? arg : ARG_U8);
+            if (run) set_track_param(t, pl, cmd, v);
             break;
         }
-        case 0xFD:
-            t->cur = p;
-            if (argMode == 4) break;
-            if (t->sp > 0) t->cur = t->stack[--t->sp].ptr;
-            break;
-        case 0xD4: {
-            int n = LAST_ARG(p[0], int);
-            SKIP_LAST(1);
-            t->cur = p;
-            if (argMode == 4 || t->sp >= 3) break;
-            t->stack[t->sp].ptr = p;
-            t->stack[t->sp].count = n;
-            t->sp++;
-            break;
-        }
-        case 0xFC:
-            t->cur = p;
-            if (argMode == 4 || t->sp == 0) break;
-            {
-                StackEntry *e = &t->stack[t->sp - 1];
-                if (e->count == 0) { t->cur = e->ptr; break; }   /* infinite */
-                if (--e->count > 0) t->cur = e->ptr;
-                else t->sp--;
-            }
-            break;
-        case 0xFE:
-            p += 2;
-            t->cur = p;
-            break;
-        case 0xFF:
-            t->cur = p;
-            if (argMode == 4) break;
-            return FALSE;
-        case 0xE0: case 0xE1: case 0xE3: {
-            s16 v = LAST_ARG((s16)rd16(p), s16);
-            SKIP_LAST(2);
-            t->cur = p;
-            if (argMode == 4) break;
-            if (cmd == 0xE0) t->modDelay = v;
+        case 0xE0: {
+            s16 v = (s16)read_arg(t, pl, arg >= 0 ? arg : ARG_U16);
+            if (!run) break;
+            if (cmd == 0xE0) t->mod.delay = (u16)v;
             else if (cmd == 0xE1) pl->tempo = (u16)v;
-            else t->sweep = v;
+            else if (cmd == 0xE3) t->sweep = v;
             break;
         }
+        case 0xF0:
+            if (!run) break;
+            if (cmd == 0xFF) return FALSE;
+            if (cmd == 0xFD) {
+                if (t->depth > 0) t->cur = t->callPos[--t->depth];
+            } else if (cmd == 0xFC && t->depth > 0) {
+                u8 *count = &t->loopCount[t->depth - 1];
+                if (*count != 0 && --*count == 0) t->depth--;   /* 0: endless */
+                else t->cur = t->callPos[t->depth - 1];
+            }
+            break;
         default:
-            if (cmd >= 0xB0 && cmd <= 0xBD) {
-                int vn = *p++;
-                s16 v = LAST_ARG((s16)rd16(p), s16);
-                SKIP_LAST(2);
-                t->cur = p;
-                if (argMode == 4) break;
-                s16 *var = var_ptr(pl, vn);
-                switch (cmd) {
-                case 0xB0: *var = v; break;
-                case 0xB1: *var = (s16)(*var + v); break;
-                case 0xB2: *var = (s16)(*var - v); break;
-                case 0xB3: *var = (s16)(*var * v); break;
-                case 0xB4: if (v != 0) *var = (s16)(*var / v); break;
-                case 0xB5: *var = (s16)(v >= 0 ? *var << v : *var >> -v); break;
-                case 0xB6: *var = (s16)(v >= 0 ? (s16)(rnd() % (v + 1)) : -(s16)(rnd() % (-v + 1))); break;
-                case 0xB8: t->cond = *var == v; break;
-                case 0xB9: t->cond = *var >= v; break;
-                case 0xBA: t->cond = *var > v; break;
-                case 0xBB: t->cond = *var <= v; break;
-                case 0xBC: t->cond = *var < v; break;
-                case 0xBD: t->cond = *var != v; break;
-                }
-                break;
-            }
-            if (cmd >= 0xC0 && cmd <= 0xDF) {
-                int v = LAST_ARG(p[0], int);
-                SKIP_LAST(1);
-                t->cur = p;
-                if (argMode == 4) break;
-                switch (cmd) {
-                case 0xC0: t->pan = v & 0x7F; break;
-                case 0xC1: t->vol = v & 0x7F; break;
-                case 0xC2: pl->seqVolume = v & 0x7F; break;
-                case 0xC3: t->transpose = (s8)v; break;
-                case 0xC4: t->bend = (s8)v; break;
-                case 0xC5: t->bendRange = v; break;
-                case 0xC6: t->priority = v; break;
-                case 0xC7: t->noteWait = v & 1; break;
-                case 0xC8: t->tie = v & 1; if (!t->tie) track_release_channels((int)(t - s_tracks), FALSE); break;
-                case 0xC9: t->portaKey = v + t->transpose; t->portaOn = TRUE; break;
-                case 0xCA: t->modDepth = v; break;
-                case 0xCB: t->modSpeed = v; break;
-                case 0xCC: t->modType = v; break;
-                case 0xCD: t->modRange = v; break;
-                case 0xCE: t->portaOn = v & 1; break;
-                case 0xCF: t->portaTime = v; break;
-                case 0xD0: t->attack = v; break;
-                case 0xD1: t->decay = v; break;
-                case 0xD2: t->sustain = v; break;
-                case 0xD3: t->release = v; break;
-                case 0xD5: t->vol2 = v & 0x7F; break;
-                case 0xD6: break;   /* print variable */
-                case 0xD7: t->mute = v & 1; break;
-                default: break;
-                }
-                break;
-            }
-            /* unknown command: stop the track rather than run wild */
-            return FALSE;
+            break;
         }
-#undef LAST_ARG
-#undef SKIP_LAST
     }
     return TRUE;
 }
 
-static void player_stop(int pn) {
-    Player *pl = &s_players[pn];
-    for (int i = 0; i < 16; i++) {
-        if (pl->tracks[i] >= 0) {
-            track_release_channels(pl->tracks[i], FALSE);
-            s_tracks[pl->tracks[i]].active = FALSE;
-            pl->tracks[i] = -1;
-        }
-    }
-    pl->active = FALSE;
-    pl->prepared = FALSE;
-}
-
-/* One sequencer tick (tempo-scaled). */
-static void player_seq_tick(int pn) {
-    Player *pl = &s_players[pn];
-    BOOL any = FALSE;
-    for (int i = 0; i < 16; i++) {
-        int ti = pl->tracks[i];
-        if (ti < 0) continue;
-        Track *t = &s_tracks[ti];
-        if (!t->active) continue;
-        /* note lengths */
-        for (int c = 0; c < CHANNELS; c++) {
-            Channel *ch = &s_ch[c];
-            if (ch->active && ch->track == ti && ch->noteLength > 0) {
-                if (--ch->noteLength == 0) channel_release(ch);
-            }
-        }
-        if (t->wait > 0) t->wait--;
-        if (t->wait <= 0 && !track_step(t, pl)) {
-            track_release_channels(ti, FALSE);
-            t->active = FALSE;
-            continue;
-        }
-        any = TRUE;
-    }
-    if (!any) {
-        player_stop(pn);
-    }
-}
-
 /* ----------------------------------------------------------- 192 Hz frame */
 
-static void channel_frame(Channel *c) {
-    /* envelope */
-    switch (c->envStage) {
-    case 0:
-        c->envLevel = (c->attackRate * c->envLevel) / 256;
-        if (c->envLevel >= -1) { c->envLevel = 0; c->envStage = 1; }
-        break;
-    case 1:
-        c->envLevel -= c->decayRate;
-        if (c->envLevel <= c->sustainLevel) { c->envLevel = c->sustainLevel; c->envStage = 2; }
-        break;
-    case 2:
-        break;
-    case 3:
-        c->envLevel -= c->releaseRate;
-        if (c->envLevel <= ENV_MIN) { channel_stop(c); return; }
-        break;
-    }
-    if (c->direct) {
-        /* SND_SetupChannelPcm: volume 0..127 with shift (0,1,2,4 -> /1,/2,/4,/16) */
-        static const float shiftDiv[4] = { 1.0f, 2.0f, 4.0f, 16.0f };
-        float g = (float)c->dVolume / 127.0f / shiftDiv[c->dShift & 3];
-        float pan = (float)c->dPan / 127.0f;
-        float master = (float)s_masterVolume / 127.0f;
-        c->gainL = g * (1.0f - pan) * master;
-        c->gainR = g * pan * master;
-        if (s_masterPan >= 0) {
-            float m = (c->gainL + c->gainR) * 0.5f;
-            c->gainL = c->gainR = m;
+static void player_frame(Player *pl) {
+    if (!pl->active || !pl->started) return;
+    if (!pl->paused) {
+        while (pl->tempoCounter >= 240 && pl->active) {
+            BOOL playing = FALSE;
+            pl->tempoCounter -= 240;
+            for (int i = 0; i < 16; i++) {
+                Track *t = player_track(pl, i);
+                if (t == NULL || t->cur == NULL) continue;
+                if (track_tick(t, pl)) playing = TRUE;
+                else player_close_track(pl, i);
+            }
+            if (!playing) player_stop(pl);
         }
-        c->step = (ARM7_CLOCK / (float)(c->dTimer > 0 ? c->dTimer : 1)) / OUT_RATE;   /* period */
+        pl->tempoCounter += pl->tempo * pl->tempoRatio >> 8;
+    }
+    for (int i = 0; i < 16; i++) {
+        Track *t = player_track(pl, i);
+        if (t != NULL) track_update_channels(t, pl, TRUE);
+    }
+}
+
+static int lfo_value(const Channel *c) {
+    if (c->lfo.depth == 0 || c->lfoDelay < c->lfo.delay) return 0;
+    int v = sine(c->lfoCounter >> 8) * c->lfo.depth * c->lfo.range;
+    return (int)((s64)v * (c->lfo.target == 1 ? 60 : 64) >> 14);
+}
+
+static void channel_frame(Channel *c) {
+    HwChannel *h = &s_hw[c->id];
+    if (!c->active) return;
+    if (!c->start && !h->active) {   /* the wave ended */
+        channel_end(c);
         return;
     }
-    Track *t = c->track >= 0 ? &s_tracks[c->track] : NULL;
-    Player *pl = t != NULL ? &s_players[t->player] : NULL;
-    if (t == NULL || pl == NULL) { channel_stop(c); return; }
-
-    /* LFO */
-    float lfo = 0;
-    if (t->modDepth > 0) {
-        if (c->lfoDelay > 0) c->lfoDelay--;
-        else {
-            c->lfoCounter += t->modSpeed << 6;
-            float ph = (float)(c->lfoCounter & 0xFFFF) / 65536.0f * 6.2831853f;
-            lfo = sinf(ph) * (float)t->modDepth / 127.0f * (float)t->modRange;
+    switch (c->envStage) {
+    case 0:
+        c->envLevel = -((-c->envLevel * c->attackRate) >> 8);
+        if (c->envLevel == 0) c->envStage = 1;
+        break;
+    case 1: {
+        s32 sustain = decibel(c->sustain) * 128;
+        c->envLevel -= c->decayRate;
+        if (c->envLevel <= sustain) { c->envLevel = sustain; c->envStage = 2; }
+        break;
+    }
+    case 3:
+        c->envLevel -= c->releaseRate;
+        break;
+    default:
+        break;
+    }
+    int volume = decibel(c->velocity) + (c->envLevel >> 7) + c->userDecay + c->userDecay2;
+    int pitch = (c->key - c->rootKey) * 64 + c->userPitch;
+    int pan = 0;
+    if (c->sweepPitch != 0 && c->sweepCounter < c->sweepLength) {
+        pitch += (int)((s64)c->sweepPitch * (c->sweepLength - c->sweepCounter) / c->sweepLength);
+        if (c->autoSweep) c->sweepCounter++;
+    }
+    int lfo = lfo_value(c);
+    if (c->lfoDelay < c->lfo.delay) c->lfoDelay++;
+    else c->lfoCounter = (u16)((c->lfoCounter + (c->lfo.speed << 6)) & 0x7FFF);
+    if (c->lfo.target == 0) pitch += lfo;
+    else if (c->lfo.target == 1) { if (volume > -0x8000) volume += lfo; }
+    else if (c->lfo.target == 2) pan += lfo;
+    pan += c->instPan + c->userPan + 64;
+    if (c->envStage == 3 && volume <= -723) {
+        h->active = FALSE;
+        channel_end(c);
+        return;
+    }
+    if (c->start) {
+        c->start = FALSE;
+        if (c->type == 1) {
+            const u8 *w = c->wave;
+            hw_setup_pcm(h, w + 12, w[0], w[1] != 0, rd16(w + 6), rd32(w + 8));
+        } else {
+            memset(h, 0, sizeof *h);
+            h->type = c->type;
+            h->duty = c->duty;
+            h->lfsr = 0x7FFF;
         }
+        h->active = TRUE;
     }
-    /* volume (dB) */
-    float db = vol_db(c->velocity) + vol_db(t->vol) + vol_db(t->vol2) + (float)pl->volume / 10.0f + vol_db(pl->seqVolume) +
-               (float)c->envLevel / 128.0f;
-    if (t->modType == 1) db += lfo * 6.0f;
-    float gain = db <= -90.0f ? 0.0f : powf(10.0f, db / 20.0f);
-    gain *= (float)s_masterVolume / 127.0f;
-    /* pan */
-    int pan = t->pan + (c->instPan - 64) + t->extraPan;
-    float fpan = (float)pan;
-    if (t->modType == 2) fpan += lfo * 64.0f;
-    if (fpan < 0) fpan = 0;
-    if (fpan > 127) fpan = 127;
-    fpan /= 127.0f;
-    c->gainL = gain * (1.0f - fpan);
-    c->gainR = gain * fpan;
-    /* pitch, in 1/64 semitone */
-    float pitch = (float)((c->key - c->rootKey) * 64) + (float)(t->bend * t->bendRange) / 2.0f + (float)t->extraPitch;
-    if (c->sweepPitch != 0 && c->sweepLength > 0) {
-        if (c->sweepCounter < c->sweepLength) c->sweepCounter++;
-        pitch += (float)c->sweepPitch * (1.0f - (float)c->sweepCounter / (float)c->sweepLength);
-    }
-    if (t->modType == 0) pitch += lfo * 64.0f;
-    float ratio = powf(2.0f, pitch / 768.0f);
-    c->step = c->baseRate * ratio / OUT_RATE;
-    if (s_masterPan >= 0) {   /* mono */
-        float g = (c->gainL + c->gainR) * 0.5f;
-        c->gainL = c->gainR = g;
-    }
+    c->volume = SND_CalcChannelVolume(volume);
+    h->volume = c->volume & 0xFF;
+    h->shift = c->volume >> 8;
+    float timer = (float)c->waveTimer * powf(2.0f, (float)-pitch / 768.0f);
+    h->timer = timer < 16.0f ? 16 : timer > 65535.0f ? 65535 : (int)timer;
+    if (c->type == 2) h->timer &= 0xFFFC;
+    h->pan = pan < 0 ? 0 : pan > 127 ? 127 : pan;
+    hw_apply(h);
 }
 
 static void sound_frame(void) {
-    for (int i = 0; i < CHANNELS; i++) {
-        if (s_ch[i].active) channel_frame(&s_ch[i]);
-    }
-    for (int pn = 0; pn < PLAYERS; pn++) {
-        Player *pl = &s_players[pn];
-        if (!pl->active || pl->paused || pl->prepared) continue;   /* prepared: waits for the start */
-        pl->tempoCounter += pl->tempo * pl->tempoRatio / 256;
-        while (pl->tempoCounter >= 240 && pl->active) {
-            pl->tempoCounter -= 240;
-            player_seq_tick(pn);
-        }
-    }
+    for (int i = 0; i < PLAYERS; i++) player_frame(&s_players[i]);
+    for (int i = 0; i < CHANNELS; i++) channel_frame(&s_ch[i]);
+    rnd();
 }
 
 static void mix(int16_t *out, int frames, void *user) {
     (void)user;
+    const float master = (float)(s_masterVolume >= 127 ? 128 : s_masterVolume) / 128.0f;
     for (int f = 0; f < frames; f++) {
         s_frameAccum += 1.0f / OUT_RATE;
         if (s_frameAccum >= FRAME_SEC) {
@@ -849,14 +916,14 @@ static void mix(int16_t *out, int frames, void *user) {
         }
         float l = 0, r = 0;
         for (int i = 0; i < CHANNELS; i++) {
-            Channel *c = &s_ch[i];
+            HwChannel *c = &s_hw[i];
             if (!c->active) continue;
             float s = channel_sample(c);
             l += s * c->gainL;
             r += s * c->gainR;
         }
-        l *= 0.7f;
-        r *= 0.7f;
+        l *= master;
+        r *= master;
         if (l > 1) l = 1;
         if (l < -1) l = -1;
         if (r > 1) r = 1;
@@ -891,9 +958,10 @@ static void mix(int16_t *out, int frames, void *user) {
     }
     for (int i = 0; i < ALARMS; i++) {
         Alarm *a = &s_alarms[i];
-        while (a->active && a->period > 0 && s_time >= a->next) {
+        while (a->active && s_time >= a->next) {
             a->pending++;
             a->next += a->period;
+            a->active = a->period > 0;   /* no period: rings once */
         }
     }
 }
@@ -905,17 +973,18 @@ static void mix(int16_t *out, int frames, void *user) {
 
 void SND_Init(void) {
     LOCK();
+    memset(s_hw, 0, sizeof s_hw);
     memset(s_ch, 0, sizeof s_ch);
     memset(s_tracks, 0, sizeof s_tracks);
-    for (int i = 0; i < CHANNELS; i++) s_ch[i].track = -1;
-    for (int p = 0; p < PLAYERS; p++) {
-        memset(&s_players[p], 0, sizeof s_players[p]);
-        for (int i = 0; i < 16; i++) s_players[p].tracks[i] = -1;
-        s_players[p].volume = 0;
-        s_players[p].tempoRatio = 256;
-    }
-    memset(s_globalVars, 0, sizeof s_globalVars);
+    memset(s_players, 0, sizeof s_players);
     memset(s_alarms, 0, sizeof s_alarms);
+    memset(s_globalVars, 0xFF, sizeof s_globalVars);   /* -1 */
+    for (int i = 0; i < CHANNELS; i++) s_ch[i].id = i;
+    for (int p = 0; p < PLAYERS; p++) {
+        for (int i = 0; i < 16; i++) s_players[p].tracks[i] = -1;
+    }
+    s_weakLock = s_strongLock = 0;
+    s_masterPan = -1;
     s_masterVolume = 127;
     UNLOCK();
     pc_audio_set_mixer(mix, NULL);
@@ -946,10 +1015,10 @@ void SND_ReadDriverInfo(SndDriverInfo *info) {
     memset(&snap, 0, sizeof snap);
     LOCK();
     for (int i = 0; i < CHANNELS; i++) {
-        snap.ch[i].activeFlag = s_ch[i].active;
-        snap.ch[i].lockFlag = s_ch[i].locked;
-        snap.ch[i].volume = (u16)(s_ch[i].gainL * 127.0f + s_ch[i].gainR * 127.0f);
-        snap.ch[i].pan = 64;
+        snap.ch[i].activeFlag = s_hw[i].active;
+        snap.ch[i].lockFlag = (s_strongLock >> i) & 1;
+        snap.ch[i].volume = (u16)((s_hw[i].gainL + s_hw[i].gainR) * 127.0f);
+        snap.ch[i].pan = (u8)s_hw[i].pan;
         snap.ch[i].envStatus = (SNDEnvStatus)s_ch[i].envStage;
     }
     for (int p = 0; p < PLAYERS; p++) {
@@ -964,11 +1033,9 @@ void SND_ReadDriverInfo(SndDriverInfo *info) {
             o->vol2 = (u8)tr->vol2;
             o->bend = (s8)tr->bend;
             o->range = (u8)tr->bendRange;
-            o->pan = (u8)tr->pan;
+            o->pan = (u8)(tr->pan + 64);
             o->transpose = (s8)tr->transpose;
-            for (int c = 0; c < CHANNELS; c++) {
-                if (s_ch[c].active && s_ch[c].track == ti) o->chCount++;
-            }
+            for (Channel *c = tr->channels; c != NULL; c = c->next) o->chCount++;
         }
     }
     UNLOCK();
@@ -1013,7 +1080,7 @@ u16 SND_GetChannelStatus(void) {
     u16 m = 0;
     LOCK();
     for (int i = 0; i < CHANNELS; i++) {
-        if (s_ch[i].active) m |= (u16)(1u << i);
+        if (s_hw[i].active) m |= (u16)(1u << i);
     }
     UNLOCK();
     return m;
@@ -1032,29 +1099,35 @@ u16 SND_CalcChannelVolume(s32 decibel) {
     if (decibel < -723) decibel = -723;
     if (decibel > 0) decibel = 0;
     float lin = powf(10.0f, (float)decibel / 200.0f) * 127.0f;
-    int shift = 0;
-    while (lin < 32.0f && shift < 3) { lin *= shift == 2 ? 4.0f : 2.0f; shift++; }
-    int v = (int)lin;
+    static const float scale[4] = { 1.0f, 2.0f, 4.0f, 16.0f };
+    int shift = decibel < -240 ? 3 : decibel < -120 ? 2 : decibel < -60 ? 1 : 0;
+    int v = (int)(lin * scale[shift] + 0.5f);
     if (v > 127) v = 127;
     return (u16)(v | shift << 8);
 }
 
 void SND_SetMasterVolume(s32 volume) { LOCK(); s_masterVolume = volume < 0 ? 0 : volume > 127 ? 127 : volume; UNLOCK(); }
-void SND_SetMasterPan(s32 pan) { LOCK(); s_masterPan = pan < 0 ? 0 : pan > 127 ? 127 : pan; UNLOCK(); }
-void SND_ResetMasterPan(void) { LOCK(); s_masterPan = -1; UNLOCK(); }
+static void set_master_pan(int pan) {
+    LOCK();
+    s_masterPan = pan;
+    for (int i = 0; i < CHANNELS; i++) hw_apply(&s_hw[i]);
+    UNLOCK();
+}
+void SND_SetMasterPan(s32 pan) { set_master_pan(pan < 0 ? 0 : pan > 127 ? 127 : pan); }
+void SND_ResetMasterPan(void) { set_master_pan(-1); }
 void SND_SetOutputSelector(s32 left, s32 right, s32 channel1, s32 channel3) { (void)left; (void)right; (void)channel1; (void)channel3; }
 
 void SND_StartTimer(u32 chBitMask, u32 capBitMask, u32 alarmBitMask, u32 flags) {
     (void)capBitMask; (void)flags;
     LOCK();
     for (int i = 0; i < CHANNELS; i++) {
-        if ((chBitMask & (1u << i)) && s_ch[i].direct) {
-            s_ch[i].active = TRUE;
-            channel_frame(&s_ch[i]);
+        if ((chBitMask & (1u << i)) && s_hw[i].type != 0) {
+            s_hw[i].active = TRUE;
         }
     }
     for (int i = 0; i < ALARMS; i++) {
         if (alarmBitMask & (1u << i)) {
+            s_alarms[i].next = s_time + s_alarms[i].tick;
             s_alarms[i].active = TRUE;
         }
     }
@@ -1065,7 +1138,7 @@ void SND_StopTimer(u32 chBitMask, u32 capBitMask, u32 alarmBitMask, u32 flags) {
     (void)capBitMask; (void)flags;
     LOCK();
     for (int i = 0; i < CHANNELS; i++) {
-        if (chBitMask & (1u << i)) channel_stop(&s_ch[i]);
+        if (chBitMask & (1u << i)) s_hw[i].active = FALSE;
     }
     for (int i = 0; i < ALARMS; i++) {
         if (alarmBitMask & (1u << i)) { s_alarms[i].active = FALSE; s_alarms[i].pending = 0; }
@@ -1079,7 +1152,7 @@ void SND_SetupAlarm(s32 alarmNo, u32 tick, u32 period, void (*callback)(void *ar
     Alarm *a = &s_alarms[alarmNo];
     /* tick/period in ARM7 timer units (64 cycles of 33.51 MHz) */
     a->period = (double)period * 64.0 / 33513982.0;
-    a->next = s_time + (double)tick * 64.0 / 33513982.0;
+    a->tick = (double)tick * 64.0 / 33513982.0;
     a->callback = callback;
     a->arg = arg;
     a->pending = 0;
@@ -1088,103 +1161,98 @@ void SND_SetupAlarm(s32 alarmNo, u32 tick, u32 period, void (*callback)(void *ar
 }
 
 void SND_LockChannel(u32 chBitMask, u32 flags) {
-    (void)flags;
     LOCK();
     for (int i = 0; i < CHANNELS; i++) {
-        if (chBitMask & (1u << i)) {
-            if (s_ch[i].active && !s_ch[i].direct) channel_stop(&s_ch[i]);
-            s_ch[i].locked = TRUE;
+        if ((chBitMask & ~s_strongLock) & (1u << i)) {
+            channel_end(&s_ch[i]);
+            s_hw[i].active = FALSE;
         }
     }
+    if (flags & 1) s_weakLock |= chBitMask;
+    else s_strongLock |= chBitMask;
     UNLOCK();
 }
 
 void SND_UnlockChannel(u32 chBitMask, u32 flags) {
-    (void)flags;
     LOCK();
-    for (int i = 0; i < CHANNELS; i++) {
-        if (chBitMask & (1u << i)) {
-            s_ch[i].locked = FALSE;
-            s_ch[i].direct = FALSE;
-        }
-    }
+    if (flags & 1) s_weakLock &= ~chBitMask;
+    else s_strongLock &= ~chBitMask;
     UNLOCK();
 }
 
+/* Channels the game drives itself, once locked (NNS_SndWaveOut, NNS_SndStrm). */
 void SND_SetupChannelPcm(s32 chNo, s32 format, const void *data, s32 loopMode, s32 loopStart, s32 dataLen, s32 volume, s32 shift,
                          s32 timer, s32 pan) {
     if (chNo < 0 || chNo >= CHANNELS) return;
     LOCK();
-    Channel *c = &s_ch[chNo];
-    BOOL locked = c->locked;
-    memset(c, 0, sizeof *c);
-    c->locked = locked;
-    c->direct = TRUE;
-    c->track = -1;
-    c->type = 1;
-    c->format = format;
-    c->data = data;
-    c->loop = loopMode == 1;
-    /* loopStart / dataLen in words */
-    if (format == 0) { c->loopStart = (u32)loopStart * 4; c->length = (u32)(loopStart + dataLen) * 4; }
-    else if (format == 1) { c->loopStart = (u32)loopStart * 2; c->length = (u32)(loopStart + dataLen) * 2; }
-    else { c->loopStart = loopStart > 0 ? (u32)(loopStart - 1) * 8 : 0; c->length = (u32)(loopStart + dataLen - 1) * 8; adpcm_reset(c); }
-    c->envStage = 2;
-    c->envLevel = 0;
-    c->dVolume = volume;
-    c->dShift = shift;
-    c->dTimer = timer;
-    c->dPan = pan;
-    c->active = FALSE;   /* SND_StartTimer starts it */
-    UNLOCK();
+    HwChannel *h = &s_hw[chNo];
+    hw_setup_pcm(h, data, format, loopMode == 1, (u32)loopStart, (u32)dataLen);
+    h->volume = volume;
+    h->shift = shift;
+    h->timer = timer & 0xFFFF;
+    h->pan = pan;
+    hw_apply(h);
+    UNLOCK();   /* SND_StartTimer starts it */
 }
 
 void SND_SetChannelTimer(u32 chBitMask, s32 timer) {
     LOCK();
-    for (int i = 0; i < CHANNELS; i++) if (chBitMask & (1u << i)) s_ch[i].dTimer = timer;
+    for (int i = 0; i < CHANNELS; i++) {
+        if (chBitMask & (1u << i)) { s_hw[i].timer = timer & 0xFFFF; hw_apply(&s_hw[i]); }
+    }
     UNLOCK();
 }
 
 void SND_SetChannelVolume(u32 chBitMask, s32 volume, s32 shift) {
     LOCK();
-    for (int i = 0; i < CHANNELS; i++) if (chBitMask & (1u << i)) { s_ch[i].dVolume = volume; s_ch[i].dShift = shift; }
+    for (int i = 0; i < CHANNELS; i++) {
+        if (chBitMask & (1u << i)) { s_hw[i].volume = volume; s_hw[i].shift = shift; hw_apply(&s_hw[i]); }
+    }
     UNLOCK();
 }
 
 void SND_SetChannelPan(u32 chBitMask, s32 pan) {
     LOCK();
-    for (int i = 0; i < CHANNELS; i++) if (chBitMask & (1u << i)) s_ch[i].dPan = pan;
+    for (int i = 0; i < CHANNELS; i++) {
+        if (chBitMask & (1u << i)) { s_hw[i].pan = pan; hw_apply(&s_hw[i]); }
+    }
     UNLOCK();
 }
 
+/* Everything the last sequence left (faded volume, tempo, priority) goes back
+ * to the defaults: NitroSystem counts on it and only sends what changes. */
 void SND_PrepareSeq(s32 playerNo, const void *seqBase, u32 seqOffset, void *bank) {
     if (playerNo < 0 || playerNo >= PLAYERS) return;
     LOCK();
-    player_stop(playerNo);
     Player *pl = &s_players[playerNo];
-    int prio = pl->priority, vol = pl->volume, ratio = pl->tempoRatio;
+    player_stop(pl);
     memset(pl, 0, sizeof *pl);
-    for (int i = 0; i < 16; i++) pl->tracks[i] = -1;
-    pl->priority = prio;
-    pl->volume = vol;
-    pl->tempoRatio = ratio ? ratio : 256;
     pl->tempo = 120;
-    pl->seqVolume = 127;
+    pl->tempoRatio = 256;
+    pl->tempoCounter = 240;   /* the first tick runs at once */
+    pl->volume = 127;
+    pl->priority = 64;
     pl->bank = bank;
-    for (int i = 0; i < 16; i++) pl->vars[i] = -1;
+    for (int i = 0; i < 16; i++) {
+        pl->tracks[i] = -1;
+        pl->vars[i] = -1;
+    }
     int ti = alloc_track();
     if (ti >= 0) {
-        const u8 *base = seqBase;
-        const u8 *cur = base + seqOffset;
-        track_init(&s_tracks[ti], playerNo, base, cur);
+        Track *t = &s_tracks[ti];
+        t->base = seqBase;
+        t->cur = t->base + seqOffset;
         pl->tracks[0] = ti;
-        /* 0xFE: allocate tracks mask (opened later by 0x93) */
-        if (cur[0] == 0xFE) {
-            s_tracks[ti].cur = cur + 3;
+        /* 0xFE: the other tracks it uses; allocated now, since the game then
+         * says which channels they may play on; started by 0x93 */
+        if (t->cur[0] == 0xFE) {
+            u32 mask = rd16(t->cur + 1);
+            t->cur += 3;
+            for (int i = 1; i < 16; i++) {
+                if (mask & (1u << i)) pl->tracks[i] = alloc_track();
+            }
         }
-        /* a prepared player already counts as active (SND_GetPlayerStatus) */
-        pl->prepared = TRUE;
-        pl->active = TRUE;
+        pl->active = TRUE;   /* a prepared player already counts as active */
     }
     UNLOCK();
 }
@@ -1192,36 +1260,34 @@ void SND_PrepareSeq(s32 playerNo, const void *seqBase, u32 seqOffset, void *bank
 void SND_StartPreparedSeq(s32 playerNo) {
     if (playerNo < 0 || playerNo >= PLAYERS) return;
     LOCK();
-    Player *pl = &s_players[playerNo];
-    if (pl->prepared) {
-        pl->prepared = FALSE;
-        pl->tempoCounter = 240;   /* the first tick runs at once */
-    }
+    s_players[playerNo].started = TRUE;
     UNLOCK();
 }
 
 void SND_StopSeq(s32 playerNo) {
     if (playerNo < 0 || playerNo >= PLAYERS) return;
     LOCK();
-    player_stop(playerNo);
+    if (s_players[playerNo].active) player_stop(&s_players[playerNo]);
     UNLOCK();
 }
 
 void SND_PauseSeq(s32 playerNo, BOOL flag) {
     if (playerNo < 0 || playerNo >= PLAYERS) return;
     LOCK();
-    s_players[playerNo].paused = flag;
-    if (flag) {
-        for (int i = 0; i < 16; i++) {
-            if (s_players[playerNo].tracks[i] >= 0) track_release_channels(s_players[playerNo].tracks[i], FALSE);
-        }
+    Player *pl = &s_players[playerNo];
+    pl->paused = flag;
+    for (int i = 0; flag && i < 16; i++) {
+        Track *t = player_track(pl, i);
+        if (t == NULL) continue;
+        track_release_channels(t, pl, 127);   /* at once */
+        track_free_channels(t);
     }
     UNLOCK();
 }
 
 void SND_SetPlayerVolume(s32 playerNo, s32 volume) {
     if (playerNo < 0 || playerNo >= PLAYERS) return;
-    LOCK(); s_players[playerNo].volume = volume < -7230 ? -7230 : volume > 0 ? 0 : volume; UNLOCK();
+    LOCK(); s_players[playerNo].fader = (s16)volume; UNLOCK();
 }
 
 void SND_SetPlayerTempoRatio(s32 playerNo, s32 ratio) {
@@ -1231,7 +1297,7 @@ void SND_SetPlayerTempoRatio(s32 playerNo, s32 ratio) {
 
 void SND_SetPlayerChannelPriority(s32 playerNo, s32 prio) {
     if (playerNo < 0 || playerNo >= PLAYERS) return;
-    LOCK(); s_players[playerNo].priority = prio; UNLOCK();
+    LOCK(); s_players[playerNo].priority = (u8)prio; UNLOCK();
 }
 
 static void for_tracks(s32 playerNo, u32 mask, void (*fn)(Track *, s32), s32 v) {
@@ -1245,7 +1311,7 @@ static void for_tracks(s32 playerNo, u32 mask, void (*fn)(Track *, s32), s32 v) 
 }
 static void set_pitch(Track *t, s32 v) { t->extraPitch = v; }
 static void set_pan(Track *t, s32 v) { t->extraPan = v; }
-static void set_mask(Track *t, s32 v) { t->chMask = (u32)v; }
+static void set_mask(Track *t, s32 v) { t->chMask = (u32)v & 0xFFFF; t->ownChannels = TRUE; }
 
 void SND_SetTrackPitch(s32 playerNo, u32 trackBitMask, s32 pitch) { for_tracks(playerNo, trackBitMask, set_pitch, pitch); }
 void SND_SetTrackPan(s32 playerNo, u32 trackBitMask, s32 pan) { for_tracks(playerNo, trackBitMask, set_pan, pan); }
@@ -1364,17 +1430,49 @@ BOOL SND_GetNextInstData(const void *bank, SndInstData *instData, SndInstPos *po
     return FALSE;
 }
 
-/* Data caches: nothing to do on PC. */
-void SND_InvalidateSeqData(const void *start, const void *end) { (void)start; (void)end; }
-void SND_InvalidateBankData(const void *start, const void *end) { (void)start; (void)end; }
-void SND_InvalidateWaveData(const void *start, const void *end) { (void)start; (void)end; }
+/* The game is about to reuse this memory: whatever plays from it stops. */
+static BOOL within(const void *p, const void *start, const void *end) {
+    return p != NULL && (uintptr_t)p >= (uintptr_t)start && (uintptr_t)p <= (uintptr_t)end;
+}
+
+void SND_InvalidateSeqData(const void *start, const void *end) {
+    LOCK();
+    for (int p = 0; p < PLAYERS; p++) {
+        Player *pl = &s_players[p];
+        for (int i = 0; i < 16 && pl->active; i++) {
+            Track *t = player_track(pl, i);
+            if (t != NULL && within(t->cur, start, end)) player_stop(pl);
+        }
+    }
+    UNLOCK();
+}
+
+void SND_InvalidateBankData(const void *start, const void *end) {
+    LOCK();
+    for (int p = 0; p < PLAYERS; p++) {
+        if (s_players[p].active && within(s_players[p].bank, start, end)) player_stop(&s_players[p]);
+    }
+    UNLOCK();
+}
+
+void SND_InvalidateWaveData(const void *start, const void *end) {
+    LOCK();
+    for (int i = 0; i < CHANNELS; i++) {
+        if (s_ch[i].active && within(s_ch[i].wave, start, end)) {
+            s_ch[i].start = FALSE;
+            s_hw[i].active = FALSE;   /* channel_frame() ends the note */
+        }
+    }
+    UNLOCK();
+}
 
 /* ----------------------------------------------------------- game thread */
 
 void pc_snd_vblank(void) {
     if (!pc_audio_active()) {
         /* no output device: run the driver anyway so that sequences end */
-        mix(NULL, (int)(OUT_RATE / 59.8261f), NULL);
+        static int16_t silent[2 * 548];
+        mix(silent, (int)(OUT_RATE / 59.8261f), NULL);
     }
     /* alarm callbacks run on the game thread, like PXI callbacks on the DS */
     for (int i = 0; i < ALARMS; i++) {

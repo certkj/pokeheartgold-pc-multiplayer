@@ -21,13 +21,18 @@ static SDL_AudioDeviceID s_dev;
 static PcAudioMixFn      s_mix;
 static void             *s_mix_user;
 static volatile bool     s_muted;
+static volatile int      s_gain = 0x10000;   /* 16.16 */
 
 static void SDLCALL audio_callback(void *user, Uint8 *stream, int len) {
     int frames = len / (int)(2 * sizeof(int16_t));
     if (s_mix != NULL) {
         s_mix((int16_t *)stream, frames, s_mix_user);
-        if (s_muted) {
-            memset(stream, 0, (size_t)len);
+        int gain = s_muted ? 0 : s_gain;
+        if (gain != 0x10000) {
+            int16_t *s = (int16_t *)stream;
+            for (int i = 0; i < frames * 2; i++) {
+                s[i] = (int16_t)(s[i] * (int64_t)gain / 0x10000);
+            }
         }
     } else {
         memset(stream, 0, (size_t)len);
@@ -114,6 +119,12 @@ void pc_audio_set_mixer(PcAudioMixFn fn, void *user) {
 
 void pc_audio_set_muted(bool muted) {
     s_muted = muted;
+}
+
+/* Squared: closer to what the ear calls half as loud. */
+void pc_audio_set_volume(int percent) {
+    percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    s_gain = 0x10000 * percent / 100 * percent / 100;
 }
 
 bool pc_audio_muted(void) {

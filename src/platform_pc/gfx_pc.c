@@ -15,6 +15,7 @@
  */
 #include "platform_pc.h"
 #include "mp/mp_ui.h"
+#include "ui_pc.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -50,7 +51,7 @@ PC_GL_FUNCS(PC_GL_DECLARE)
 
 static SDL_Window   *s_window;
 static SDL_GLContext s_gl;
-static GLuint        s_tex[2];
+static GLuint        s_tex[3];     /* top, bottom, settings area */
 static GLuint        s_prog;
 static GLuint        s_vao;
 static PcLayout      s_layout = PC_LAYOUT_STACKED;
@@ -59,7 +60,7 @@ static uint32_t      s_fb[2][PC_SCREEN_W * PC_SCREEN_H];
 
 /* Screen rectangles in *window* coordinates (for touch mapping). */
 typedef struct { int x, y, w, h; } Rect;
-static Rect s_rect[2];
+static Rect s_rect[3];   /* top, bottom, settings area (w 0: no room for it) */
 
 static const char *k_vs =
     "#version 330 core\n"
@@ -175,15 +176,15 @@ static bool create_pipeline(void) {
     p_glUniform1i(p_glGetUniformLocation(s_prog, "u_screen"), 0);
     p_glGenVertexArrays(1, &s_vao);
 
-    glGenTextures(2, s_tex);
-    for (int i = 0; i < 2; i++) {
+    glGenTextures(3, s_tex);
+    for (int i = 0; i < 3; i++) {
         glBindTexture(GL_TEXTURE_2D, s_tex[i]);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, PC_SCREEN_W, PC_SCREEN_H, 0,
-                     GL_RGBA, GL_UNSIGNED_BYTE, s_fb[i]);
+                     GL_RGBA, GL_UNSIGNED_BYTE, i < 2 ? s_fb[i] : NULL);
     }
     return true;
 }
@@ -194,14 +195,14 @@ static bool create_pipeline(void) {
  * distortion) or, with stretch on, to fill the whole window.
  *   stacked      top above bottom, like the console     (256x384, 2:3)
  *   side by side                                         (512x192, 8:3)
- *   large top    top screen 3x larger, touch screen on its right,
- *                vertically centred                      (1024x576, 16:9)
+ *   large top    top screen twice as large, touch screen at its right in the
+ *                top corner, settings area below it      (768x384, 2:1)
  */
 static void compute_layout(void) {
     const int W = PC_SCREEN_W, H = PC_SCREEN_H;
     int ww, wh;
     SDL_GetWindowSize(s_window, &ww, &wh);
-    Rect c[2];
+    Rect c[3] = { { 0 } };
     int cw, ch;
     switch (s_layout) {
     case PC_LAYOUT_SIDE_BY_SIDE:
@@ -210,9 +211,10 @@ static void compute_layout(void) {
         c[1] = (Rect){ W, 0, W, H };
         break;
     case PC_LAYOUT_LARGE_TOP:
-        cw = 4 * W, ch = 3 * H;
-        c[0] = (Rect){ 0, 0, 3 * W, 3 * H };
-        c[1] = (Rect){ 3 * W, H, W, H };
+        cw = 3 * W, ch = 2 * H;
+        c[0] = (Rect){ 0, 0, 2 * W, 2 * H };
+        c[1] = (Rect){ 2 * W, 0, W, H };
+        c[2] = (Rect){ 2 * W, H, W, H };
         break;
     default:
         cw = W, ch = 2 * H;
@@ -225,7 +227,7 @@ static void compute_layout(void) {
         sx = sy = sx < sy ? sx : sy;
     }
     int ox = (ww - (int)(cw * sx)) / 2, oy = (wh - (int)(ch * sy)) / 2;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         int x0 = (int)(c[i].x * sx), x1 = (int)((c[i].x + c[i].w) * sx);
         int y0 = (int)(c[i].y * sy), y1 = (int)((c[i].y + c[i].h) * sy);
         s_rect[i] = (Rect){ ox + x0, oy + y0, x1 - x0, y1 - y0 };
@@ -233,7 +235,7 @@ static void compute_layout(void) {
 }
 
 /* Resizes a windowed window to the current layout's shape: the DS screens at
- * `scale` (large top: the touch screen at `scale`/2, the top one at 1.5x),
+ * `scale` (large top: the touch screen at 3/4 of it, the top one at 1.5x),
  * shrunk to fit the desktop. */
 void pc_gfx_fit_window(int scale) {
     if (s_window == NULL || (SDL_GetWindowFlags(s_window) & SDL_WINDOW_FULLSCREEN_DESKTOP)) {
@@ -245,7 +247,7 @@ void pc_gfx_fit_window(int scale) {
     int w, h;
     switch (s_layout) {
     case PC_LAYOUT_SIDE_BY_SIDE: w = 2 * PC_SCREEN_W * scale, h = PC_SCREEN_H * scale; break;
-    case PC_LAYOUT_LARGE_TOP:    w = 2 * PC_SCREEN_W * scale, h = 3 * PC_SCREEN_H * scale / 2; break;
+    case PC_LAYOUT_LARGE_TOP:    w = 9 * PC_SCREEN_W * scale / 4, h = 3 * PC_SCREEN_H * scale / 2; break;
     default:                     w = PC_SCREEN_W * scale, h = 2 * PC_SCREEN_H * scale; break;
     }
     SDL_Rect usable;
@@ -280,9 +282,6 @@ bool pc_gfx_init(const char *title, int scale) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-#if defined(__APPLE__)
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
-#endif
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);   /* needed by the 3D backend */
 
@@ -323,7 +322,7 @@ bool pc_gfx_init(const char *title, int scale) {
 
 void pc_gfx_shutdown(void) {
     if (s_gl != NULL) {
-        glDeleteTextures(2, s_tex);
+        glDeleteTextures(3, s_tex);
         p_glDeleteVertexArrays(1, &s_vao);
         p_glDeleteProgram(s_prog);
         SDL_GL_DeleteContext(s_gl);
@@ -381,13 +380,27 @@ void pc_gfx_present(void) {
     p_glBindVertexArray(s_vao);
     p_glActiveTexture(GL_TEXTURE0);
     static uint32_t s_top[PC_SCREEN_W * PC_SCREEN_H];   /* top screen + multiplayer messages */
-    const uint32_t *picture[2] = { s_fb[0], s_fb[1] };
-    if (mp_ui_update()) {
-        memcpy(s_top, s_fb[0], sizeof s_top);
-        mp_ui_draw(s_top);
+    static uint32_t s_area[PC_SCREEN_W * PC_SCREEN_H];
+    const uint32_t *picture[3] = { s_fb[0], s_fb[1], s_area };
+    bool messages = mp_ui_update();
+    if (s_rect[2].w > 0 || ui_over_top()) {
+        ui_draw(s_area);
+        if (ui_over_top()) {
+            picture[0] = s_area;
+        }
+    }
+    if (messages) {
+        memcpy(s_top, picture[0], sizeof s_top);
+        mp_ui_draw_messages(s_top);
         picture[0] = s_top;
     }
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
+        if (s_rect[i].w <= 0) {
+            continue;
+        }
+        if (i == 2) {
+            p_glUniform1i(p_glGetUniformLocation(s_prog, "u_mode"), PC_FILTER_SHARP);
+        }
         glBindTexture(GL_TEXTURE_2D, s_tex[i]);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, PC_SCREEN_W, PC_SCREEN_H,
                         GL_RGBA, GL_UNSIGNED_BYTE, picture[i]);
@@ -418,6 +431,10 @@ void pc_gfx_toggle_fullscreen(void) {
     compute_layout();
 }
 
+bool pc_gfx_fullscreen(void) {
+    return (SDL_GetWindowFlags(s_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+}
+
 void pc_gfx_set_title(const char *title) {
     SDL_SetWindowTitle(s_window, title);
 }
@@ -434,4 +451,16 @@ bool pc_gfx_window_to_touch(int wx, int wy, uint16_t *tx, uint16_t *ty) {
     *tx = (uint16_t)((wx - r->x) * PC_SCREEN_W / r->w);
     *ty = (uint16_t)((wy - r->y) * PC_SCREEN_H / r->h);
     return true;
+}
+
+/* Settings area, in its own pixels. False (but still a position) outside. */
+bool pc_gfx_window_to_ui(int wx, int wy, int *x, int *y) {
+    const Rect *r = &s_rect[ui_over_top() ? 0 : 2];
+    if (r->w <= 0 || r->h <= 0) {
+        *x = *y = 0;
+        return false;
+    }
+    *x = (int)SDL_floor((double)(wx - r->x) * PC_SCREEN_W / r->w);
+    *y = (int)SDL_floor((double)(wy - r->y) * PC_SCREEN_H / r->h);
+    return *x >= 0 && *y >= 0 && *x < PC_SCREEN_W && *y < PC_SCREEN_H;
 }

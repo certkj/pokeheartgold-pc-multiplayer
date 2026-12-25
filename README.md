@@ -18,8 +18,8 @@ deux ROM se reconstruisent à l'octet près) et port PC réalisés avec des agen
 
 ## Français
 
-Pokémon Or HeartGold qui tourne **nativement sur PC** (Windows, Linux, macOS
-Intel), **sans émulateur** : le code du jeu est compilé pour le PC et le
+Pokémon Or HeartGold qui tourne **nativement sur PC** (Windows, Linux),
+**sans émulateur** : le code du jeu est compilé pour le PC et le
 matériel de la DS est reproduit (affichage 2D et 3D, son, sauvegarde, écran
 tactile à la souris, horloge).
 
@@ -67,8 +67,8 @@ notice, dossier `mods/` ; jamais de ROM, de données ni de sauvegarde).
 Histoire jouée de bout en bout en accéléré (16 badges, Conseil des 4, Red,
 générique), captures, évolutions, œufs, Surf/Vol/vélo, jour et nuit, Pokéathlon,
 Zone de Combat complète, Parc Safari, Concours d'insectes, sauvegarde et
-rechargement. Testé sous Windows et Linux (WSL) avec la ROM ; CI sur Windows,
-Linux et macOS. Sans fil et Wi-Fi : hors ligne (personne n'est trouvé).
+rechargement. Testé sous Windows et Linux (WSL) avec la ROM ; CI sur Windows
+et Linux. Sans fil et Wi-Fi : hors ligne (personne n'est trouvé).
 Journal détaillé : [PORTING_ROADMAP.md](PORTING_ROADMAP.md).
 
 ### Documentation
@@ -89,7 +89,7 @@ de ROM ni les fichiers qui en sont extraits.
 
 ## English
 
-Pokémon HeartGold running **natively on PC** (Windows, Linux, macOS Intel),
+Pokémon HeartGold running **natively on PC** (Windows, Linux),
 **without an emulator**: the game code is compiled for the PC and the DS
 hardware is reproduced (2D and 3D, sound, save, touch screen with the mouse,
 clock).

@@ -1427,6 +1427,29 @@ u32 BattleSystem_PrintBattleMessage(BattleSystem *battleSystem, MsgData *data, B
     return AddTextPrinterParameterized(window, 1, battleSystem->msgBuffer, 0, 0, delay, BattleSystem_TextPrinterCallback);
 }
 
+#ifdef PLATFORM_PC
+// A message that the game's own texts do not have: letters, digits, spaces, '.', '!', '\n'.
+u32 BattleSystem_PrintPlainMessage(BattleSystem *battleSystem, const char *text) {
+    u16 buf[96];
+    int n = 0;
+    for (; *text != '\0' && n < 95; text++) {
+        char c = *text;
+        buf[n++] = c >= 'A' && c <= 'Z' ? 0x012B + (c - 'A')
+            : c >= 'a' && c <= 'z'      ? 0x0145 + (c - 'a')
+            : c >= '0' && c <= '9'      ? 0x0121 + (c - '0')
+            : c == '.'                  ? 0x01AE
+            : c == '!'                  ? 0x01AB
+            : c == '\n'                 ? CHAR_LF
+                                        : 0x01DE;
+    }
+    buf[n] = EOS;
+    Window *window = BattleSystem_GetWindow(battleSystem, 0);
+    CopyU16ArrayToString(battleSystem->msgBuffer, buf);
+    FillWindowPixelBuffer(window, 0xFF);
+    return AddTextPrinterParameterized(window, 1, battleSystem->msgBuffer, 0, 0, BattleSystem_GetTextFrameDelay(battleSystem), BattleSystem_TextPrinterCallback);
+}
+#endif
+
 u32 BattleSystem_PrintMessageToWindow(BattleSystem *battleSystem, Window *window, MsgData *data, BattleMessage *msg, int x, int y, int flag, int width, int delay) {
     int dx;
 

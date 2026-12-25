@@ -43,7 +43,7 @@ def main():
     title = {"heartgold": "HeartGold", "soulsilver": "SoulSilver"}[version]
     mods = "mods_ss" if version == "soulsilver" else "mods"
 
-    system = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}.get(platform.system(), "unknown")
+    system = {"Windows": "windows", "Linux": "linux"}.get(platform.system(), "unknown")
     name = args.name or f"Pokemon{title}-PC-{system}-{platform.machine().lower()}"
     out = ROOT / args.out
     folder = out / name
@@ -62,10 +62,8 @@ def main():
         shutil.copy2(server, folder / server.name)
         exes.append(folder / server.name)
     if strip:
-        # llvm-strip / GNU strip: --strip-debug; Apple's strip only knows -S.
-        is_apple = sys.platform == "darwin" and "llvm" not in pathlib.Path(strip).name
         for e in exes:
-            subprocess.run([strip, "-S" if is_apple else "--strip-debug", str(e)], check=True)
+            subprocess.run([strip, "--strip-debug", str(e)], check=True)
     else:
         print("warning: no strip tool found, the executable keeps its debug info")
 

@@ -38,6 +38,8 @@ static const char *const s_hotkey_names[PC_HOTKEY_COUNT] = {
     "Multiplayer",
 };
 
+static const char *const k_text_speeds[3] = { "original", "fast", "instant" };
+
 static const char *const s_default_ini =
     "; Pokemon HeartGold / SoulSilver - PC port settings\n"
     "; Several keys can be bound to one button: separate them with commas.\n"
@@ -105,12 +107,19 @@ static const char *const s_default_ini =
     "; header (game code), whatever the file is called. Empty: not used.\n"
     "; Example: rom_dir = D:\\Games\\roms\n"
     "rom_dir =\n"
+    "; the next ones can also be changed in the game, with the mouse\n"
+    "; sound volume, 0 to 100\n"
+    "volume = 100\n"
+    "; dialogue speed: original (the TEXT SPEED of the game's options), fast, instant\n"
+    "text_speed = fast\n"
+    "; Exp. All (1 = yes): the whole team gains Exp. Points, not only who fought\n"
+    "exp_all = 1\n"
     "\n"
     "[display]\n"
     "; start in fullscreen (1 = yes); F11 switches at any time\n"
     "fullscreen = 0\n"
     "; screens (F9 switches at any time):\n"
-    ";   large_top    big top screen, touch screen at its right (16:9, fills a PC monitor)\n"
+    ";   large_top    big top screen, touch screen and settings at its right\n"
     ";   stacked      top above bottom, like the DS\n"
     ";   side_by_side both screens the same size, next to each other\n"
     "layout = large_top\n"
@@ -232,6 +241,15 @@ static void parse(const char *text) {
                 SDL_strlcpy(s_cfg.language, value, sizeof s_cfg.language);
             } else if (SDL_strcasecmp(key, "rom_dir") == 0) {
                 SDL_strlcpy(s_cfg.romDir, value, sizeof s_cfg.romDir);
+            } else if (SDL_strcasecmp(key, "volume") == 0) {
+                s_cfg.volume = atoi(value);
+                s_cfg.volume = s_cfg.volume < 0 ? 0 : s_cfg.volume > 100 ? 100 : s_cfg.volume;
+            } else if (SDL_strcasecmp(key, "text_speed") == 0) {
+                int speed = find_name(k_text_speeds, 3, value);
+                if (speed < 0) pc_warn("config: text_speed must be original, fast or instant, not '%s'", value);
+                else s_cfg.textSpeed = speed;
+            } else if (SDL_strcasecmp(key, "exp_all") == 0) {
+                s_cfg.expAll = atoi(value) != 0;
             } else {
                 pc_warn("config: unknown option '%s'", key);
             }
@@ -333,4 +351,77 @@ void pc_config_load(void) {
 
 const PcConfig *pc_config(void) {
     return &s_cfg;
+}
+
+int pc_text_speed(void) {
+    return s_cfg.textSpeed;
+}
+
+int pc_exp_all(void) {
+    return s_cfg.expAll;
+}
+
+/* -------------------------------------------------- changes from the game */
+
+/* The new text of the file: `key = value` in [section], replacing the line
+ * that was there, else at the end of the section, else in a new section. */
+static char *with_setting(const char *text, const char *section, const char *key, const char *value) {
+    const char *nl = strstr(text, "\r\n") != NULL ? "\r\n" : "\n";
+    size_t size = strlen(text) + strlen(section) + strlen(key) + strlen(value) + 32;
+    char *out = malloc(size);
+    if (out == NULL) return NULL;
+    const char *from = NULL, *to = NULL;   /* the part replaced */
+    bool inside = false;
+    for (const char *p = text; *p != '\0';) {
+        const char *end = p + strcspn(p, "\r\n");
+        const char *next = end + strspn(end, "\r");
+        if (*next == '\n') next++;
+        char line[512];
+        SDL_strlcpy(line, p, SDL_min((size_t)(end - p) + 1, sizeof line));
+        char *l = trim(line);
+        if (*l == '[') {
+            char *e = strchr(l, ']');
+            if (e != NULL) *e = '\0';
+            inside = SDL_strcasecmp(trim(l + 1), section) == 0;
+            if (inside) from = to = next;
+        } else if (inside && *l != '\0') {
+            from = to = next;   /* after the last line that is not empty */
+            char *eq = strchr(l, '=');
+            if (eq != NULL && *l != ';' && *l != '#') {
+                *eq = '\0';
+                if (SDL_strcasecmp(trim(l), key) == 0) {
+                    from = p;
+                    break;
+                }
+            }
+        }
+        p = next;
+    }
+    if (from == NULL) {
+        snprintf(out, size, "%s%s[%s]%s%s = %s%s", text, nl, section, nl, key, value, nl);
+    } else {
+        bool newline = from == text || from[-1] == '\n' || from[-1] == '\r';
+        snprintf(out, size, "%.*s%s%s = %s%s%s", (int)(from - text), text, newline ? "" : nl, key, value, nl, to);
+    }
+    return out;
+}
+
+void pc_config_set(const char *section, const char *key, const char *value) {
+    char line[256];
+    snprintf(line, sizeof line, "[%s]\n%s = %s\n", section, key, value);
+    parse(line);
+    char *text = s_path[0] != '\0' ? read_file(s_path) : NULL;
+    if (text == NULL) return;
+    char *changed = with_setting(text, section, key, value);
+    if (changed != NULL && strcmp(changed, text) != 0) {
+        FILE *f = fopen(s_path, "wb");
+        if (f != NULL) {
+            fputs(changed, f);
+            fclose(f);
+        } else {
+            pc_warn("config: %s cannot be written", s_path);
+        }
+    }
+    free(changed);
+    free(text);
 }

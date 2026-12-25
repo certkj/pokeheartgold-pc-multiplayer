@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.16)
 # Pokemon HeartGold / SoulSilver - CMake entry point
 #
 #   PHG_TARGET=PC      (default) native PC port: SDL2 + OpenGL, x86_64
-#                      Windows (MinGW-w64 / MSVC), Linux, macOS.
+#                      Windows (MinGW-w64 / MSVC), Linux.
 #   PHG_TARGET=DS_IDE  legacy ARM9 project, for IDE indexing only.
 #
 # The matching Nintendo DS ROM is NOT built by CMake: keep using `make`

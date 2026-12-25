@@ -23,7 +23,7 @@ void pc_warn(const char *fmt, ...);
 void pc_fatal(const char *fmt, ...);
 /* Prints exception + backtrace (stable addresses: fixed image base). */
 void pc_crash_install(void);
-/* Runs fn(arg) on a stack below 4 GiB (Linux/macOS; direct call on Windows). */
+/* Runs fn(arg) on a stack below 4 GiB (Linux; direct call on Windows). */
 void pc_run_on_low_stack(void (*fn)(void *), void *arg);
 /* Call once per frame; a 5 s stall prints the game thread backtrace. */
 void pc_watchdog_kick(void);
@@ -191,9 +191,17 @@ typedef struct PcConfig {
     char    mpName[17];                                /* [multiplayer] */
     char    mpAddress[121];
     char    mpPassword[64];
+    int     volume;                                    /* [options] 0..100 */
+    int     textSpeed;                                 /* 0 original, 1 fast, 2 instant */
+    bool    expAll;
 } PcConfig;
 void            pc_config_load(void);
 const PcConfig *pc_config(void);
+/* Changes one setting, now and in config.ini (the rest of the file is kept). */
+void            pc_config_set(const char *section, const char *key, const char *value);
+/* Read by the game's code. */
+int             pc_text_speed(void);
+int             pc_exp_all(void);
 
 /* ------------------------------------------------------------- mp_ui.c */
 /* Connects to a multiplayer server at start-up. NULL password / name: from
@@ -240,6 +248,8 @@ void     pc_gfx_toggle_fullscreen(void);
 void     pc_gfx_set_title(const char *title);
 /* Window pixel -> bottom-screen pixel. Returns false outside the screen. */
 bool     pc_gfx_window_to_touch(int wx, int wy, uint16_t *tx, uint16_t *ty);
+bool     pc_gfx_window_to_ui(int wx, int wy, int *x, int *y);   /* settings area (ui_pc.c) */
+bool     pc_gfx_fullscreen(void);
 void     pc_gfx_on_resize(void);
 
 static inline uint32_t pc_rgb555_to_rgba(uint16_t c) {
@@ -262,6 +272,7 @@ void     pc_audio_pause(bool paused);
 bool     pc_audio_active(void);   /* an output device is open */
 void     pc_audio_set_muted(bool muted);   /* speakers silent, mixer still runs */
 bool     pc_audio_muted(void);
+void     pc_audio_set_volume(int percent);
 void     pc_audio_lock(void);     /* excludes the mixer callback */
 void     pc_audio_unlock(void);
 

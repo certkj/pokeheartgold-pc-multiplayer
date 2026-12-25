@@ -198,6 +198,30 @@ static u8 AddTextPrinter(TextPrinterTemplate *template, u32 speed, PrinterCallba
     return MAX_TEXT_PRINTERS;
 }
 
+#ifdef PLATFORM_PC
+int pc_text_speed(void); // src/platform_pc/config_pc.c
+
+// Dialogue speed setting: more letters in the same frame, up to the next pause,
+// key press or special effect of the message.
+static RenderResult RenderMoreText(TextPrinter *printer, BOOL *printed) {
+    static const int sLetters[3] = { 1, 3, 1000 }; // original, fast, instant
+    int letters = printer->textSpeedBottom == 0 ? sLetters[pc_text_speed()] : 1;
+    RenderResult result = RenderFont(printer);
+
+    *printed = result == RENDER_PRINT;
+    while (result == RENDER_PRINT && printer->state == 0 && --letters > 0) {
+        if (printer->callback != NULL) {
+            printer->callbackResult = printer->callback(&printer->template, printer->callbackParam);
+            if (printer->callbackResult != 0) {
+                break;
+            }
+        }
+        result = RenderFont(printer);
+    }
+    return result;
+}
+#endif
+
 static void RunTextPrinter(SysTask *task, TextPrinter *printer) {
     if (_021D1F6C != 0) {
         return;
@@ -208,7 +232,20 @@ static void RunTextPrinter(SysTask *task, TextPrinter *printer) {
 
         GenerateFontHalfRowLookupTable(printer->template.fgColor, printer->template.bgColor, printer->template.shadowColor);
 
+#ifdef PLATFORM_PC
+        BOOL printed;
+        RenderResult result = RenderMoreText(printer, &printed);
+        if (printed && result != RENDER_PRINT) {
+            CopyWindowToVram(printer->template.window);
+        }
+        if (printer->callbackResult != 0) {
+            CopyWindowToVram(printer->template.window);
+            return;
+        }
+        switch (result) {
+#else
         switch (RenderFont(printer)) {
+#endif
         case RENDER_PRINT:
             CopyWindowToVram(printer->template.window);
             // fallthrough

@@ -26,12 +26,14 @@ hgmp_server.exe --password OURPASSWORD
 
 (`--port N` changes the port, 7820 by default. Without `--password` it asks.)
 
-Then each player, in the game: **F6**, type a name, the server address and the
-password, **Enter**. Tab or the arrows change line, Ctrl+V pastes, Esc or F6
-closes the panel. The game keeps running behind it. When connected, F6 shows
+Then each player, in the game: open the **Online** tab at the bottom right (or
+press **F6**), click a line to type a name, the server address and the password,
+then **Connect**. Tab or the arrows change line, Ctrl+V pastes, Enter connects,
+Esc gives the keyboard back to the game. When connected, the tab shows
 who is online.
 
-To avoid typing them each time, fill in `config.ini`:
+The name and the server are remembered, not the password. To fill in everything
+beforehand, use `config.ini`:
 
 ```
 [multiplayer]
@@ -40,8 +42,7 @@ address = 203.0.113.7
 password = OURPASSWORD
 ```
 
-(The game never changes `config.ini`. If yours was written by an older version,
-add these lines at the end.) Or connect at start-up:
+(That file is plain text, readable by anybody who uses the computer.) Or connect at start-up:
 
 ```
 pokeheartgold.exe --connect 203.0.113.7 --password OURPASSWORD --name Red
@@ -61,7 +62,7 @@ Windows asks whether the server may use the network: allow it.
 
 Another port: `address:port`, or `[address]:port` for IPv6.
 
-Everybody must run the **same version** (and a server of the same release), shown at the bottom of the F6 panel. It
+Everybody must run the **same version** (and a server of the same release), shown in the Online tab. It
 is computed from the C source code, so two people who built the same commit have
 the same one, and any change to the code gives a new one. The first player in
 decides which version the server accepts, until everybody has left. ROM language
@@ -96,6 +97,6 @@ Automatic test, without a ROM: `ctest --test-dir build-clang -R mp_test --output
 | `mp_client.h`, `.c` | the game's connection, in its own thread; the game reads events with `mp_client_poll()` |
 | `mp_position.h` | what is sent about a player: place, look, following Pokemon |
 | `mp_field.h`, `.c` | the other players as map objects of the game; called by `FieldSystem_Main()` |
-| `mp_ui.h`, `.c` | messages and F6 panel, drawn over the top screen in `pc_gfx_present()` |
+| `mp_ui.h`, `.c` | messages over the top screen, and the Online tab of the settings area (`../ui_pc.c`) |
 
 `MP_PROTOCOL` must be raised whenever a message changes.

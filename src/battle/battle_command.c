@@ -1219,6 +1219,12 @@ BOOL BtlCmd_CalcCrit(BattleSystem *battleSystem, BattleContext *ctx) {
     return FALSE;
 }
 
+#ifdef PLATFORM_PC
+// Exp. All setting: every Pokemon that fought gets all the Exp. Points, and the rest of the party half of them.
+int pc_exp_all(void); // src/platform_pc/config_pc.c
+u32 BattleSystem_PrintPlainMessage(BattleSystem *battleSystem, const char *text);
+#endif
+
 BOOL BtlCmd_CalcExpGain(BattleSystem *battleSystem, BattleContext *ctx) {
     int adrs;
     u32 battleType = BattleSystem_GetBattleType(battleSystem);
@@ -1248,7 +1254,16 @@ BOOL BtlCmd_CalcExpGain(BattleSystem *battleSystem, BattleContext *ctx) {
         }
         totalExp = GetMonBaseStat(ctx->battleMons[ctx->battlerIdFainted].species, BASE_EXP_YIELD);
         totalExp = (totalExp * ctx->battleMons[ctx->battlerIdFainted].level) / 7;
-        if (expShareMonsCnt) {
+#ifdef PLATFORM_PC
+        if (expMonsCnt == 0) {
+            expMonsCnt = 1; // all fainted; dividing by 0 stops a PC
+        }
+        if (pc_exp_all()) {
+            ctx->gainedExp = totalExp ? totalExp : 1;
+            ctx->partyGainedExp = totalExp > 1 ? totalExp / 2 : 1;
+        } else
+#endif
+            if (expShareMonsCnt) {
             ctx->gainedExp = (totalExp / 2) / expMonsCnt;
             if (ctx->gainedExp == 0) {
                 ctx->gainedExp = 1;
@@ -1283,6 +1298,15 @@ enum {
     DATA_GET_EXP_PARTY_SLOT,
 };
 
+#ifdef PLATFORM_PC
+// With Exp. All, DATA_GET_EXP_PARTY_SLOT also holds these: first the ones that fought, then the rest.
+#define EXP_ALL_SLOT         0xF
+#define EXP_ALL              0x10
+#define EXP_ALL_REST         0x20
+#define EXP_ALL_REST_TOLD    0x40
+#define EXP_ALL_FOUGHT_SHIFT 8
+#endif
+
 BOOL BtlCmd_StartGetExpTask(BattleSystem *battleSystem, BattleContext *ctx) {
     BattleScriptIncrementPointer(ctx, 1);
 
@@ -1292,6 +1316,11 @@ BOOL BtlCmd_StartGetExpTask(BattleSystem *battleSystem, BattleContext *ctx) {
     ctx->getterWork->ctx = ctx;
     ctx->getterWork->state = 0;
     ctx->getterWork->tempData[DATA_GET_EXP_PARTY_SLOT] = 0;
+#ifdef PLATFORM_PC
+    if (pc_exp_all()) {
+        ctx->getterWork->tempData[DATA_GET_EXP_PARTY_SLOT] = EXP_ALL | (ctx->expEarnFlags[(ctx->battlerIdFainted >> 1) & 1] & 0x3F) << EXP_ALL_FOUGHT_SHIFT;
+    }
+#endif
 
     SysTask_CreateOnMainQueue(Task_GetExp, ctx->getterWork, 0);
 
@@ -6008,7 +6037,33 @@ static void Task_GetExp(SysTask *task, void *inData) {
     expBattler = 0;
 
     // Figure out which mon we're working on
-    for (slot = data->tempData[DATA_GET_EXP_PARTY_SLOT]; slot < BattleSystem_GetPartySize(data->battleSystem, expBattler); slot++) {
+#ifdef PLATFORM_PC
+    int *expAll = &data->tempData[DATA_GET_EXP_PARTY_SLOT];
+    BOOL isRest = FALSE;
+    if (*expAll & EXP_ALL) {
+        int fought = *expAll >> EXP_ALL_FOUGHT_SHIFT;
+        int size = BattleSystem_GetPartySize(data->battleSystem, expBattler);
+        for (slot = *expAll & EXP_ALL_SLOT;; slot++) {
+            if (slot >= size) {
+                slot = size;
+                if (*expAll & EXP_ALL_REST) {
+                    break;
+                }
+                *expAll = (*expAll & ~EXP_ALL_SLOT) | EXP_ALL_REST;
+                slot = 0;
+            }
+            isRest = (*expAll & EXP_ALL_REST) != 0;
+            if (((fought >> slot) & 1) != isRest) {
+                break;
+            }
+        }
+        if (slot < size) {
+            mon = BattleSystem_GetPartyMon(data->battleSystem, expBattler, slot);
+            *expAll = (*expAll & ~EXP_ALL_SLOT) | slot;
+        }
+    } else
+#endif
+        for (slot = data->tempData[DATA_GET_EXP_PARTY_SLOT]; slot < BattleSystem_GetPartySize(data->battleSystem, expBattler); slot++) {
         mon = BattleSystem_GetPartyMon(data->battleSystem, expBattler, slot);
         item = GetMonData(mon, MON_DATA_HELD_ITEM, NULL);
         itemEffect = GetItemAttr(item, ITEM_VAR_HOLD_EFFECT, HEAP_ID_BATTLE);
@@ -6052,7 +6107,12 @@ static void Task_GetExp(SysTask *task, void *inData) {
                 totalExp = data->ctx->gainedExp;
             }
 
-            if (itemEffect == HOLD_EFFECT_EXP_SHARE) {
+#ifdef PLATFORM_PC
+            if (*expAll & EXP_ALL) {
+                totalExp = isRest ? data->ctx->partyGainedExp : data->ctx->gainedExp;
+            } else
+#endif
+                if (itemEffect == HOLD_EFFECT_EXP_SHARE) {
                 totalExp += data->ctx->partyGainedExp;
             }
 
@@ -6090,6 +6150,20 @@ static void Task_GetExp(SysTask *task, void *inData) {
                 data->ctx->battleMons[data->ctx->battlerIdFainted].form);
         }
 
+#ifdef PLATFORM_PC
+        if (totalExp && isRest && slot != data->ctx->selectedMonIndex[expBattler]) {
+            // one message for all of them
+            if (*expAll & EXP_ALL_REST_TOLD) {
+                data->state = STATE_GET_EXP_CHECK_LEVEL_UP;
+            } else {
+                *expAll |= EXP_ALL_REST_TOLD;
+                data->tempData[DATA_GET_EXP_PRINTER_ID] = BattleSystem_PrintPlainMessage(data->battleSystem, "The rest of your team gained\nExp. Points too!");
+                data->tempData[DATA_GET_EXP_FRAME_COUNTER] = 7;
+                data->state++;
+            }
+            break;
+        }
+#endif
         if (totalExp) {
             msg.tag = TAG_NICKNAME_NUM;
             msg.param[0] = expBattler | (slot << 8);
@@ -6473,7 +6547,12 @@ static void Task_GetExp(SysTask *task, void *inData) {
 
     case STATE_GET_EXP_CHECK_DONE:
         data->ctx->expEarnFlags[side] &= (MaskOfFlagNo(slot) ^ 0xFFFFFFFF); // this mon is done
-        data->tempData[DATA_GET_EXP_PARTY_SLOT] = slot + 1;
+#ifdef PLATFORM_PC
+        if (*expAll & EXP_ALL) {
+            *expAll = (*expAll & ~EXP_ALL_SLOT) | (slot + 1);
+        } else
+#endif
+            data->tempData[DATA_GET_EXP_PARTY_SLOT] = slot + 1;
         data->state = STATE_GET_EXP_START; // go back to the top and get the next mon
         break;
 

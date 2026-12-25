@@ -50,8 +50,18 @@ void Options_SetTextSpeed(Options *options, u32 textSpeed) {
     options->textSpeed = textSpeed;
 }
 
+#ifdef PLATFORM_PC
+int pc_text_speed(void); // src/platform_pc/config_pc.c
+#endif
+
 u8 Options_GetTextFrameDelay(Options *options) {
     u32 textSpeed = Options_GetTextSpeed(options);
+
+#ifdef PLATFORM_PC
+    if (pc_text_speed() != 0) {
+        return 1; // and several letters per frame, see RunTextPrinter
+    }
+#endif
 
     if (textSpeed == 0) {
         return 8;

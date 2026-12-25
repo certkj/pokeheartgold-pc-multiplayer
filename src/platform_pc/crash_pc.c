@@ -183,7 +183,7 @@ void pc_crash_install(void) {
 }
 #else
 #include <signal.h>
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(__linux__)
 #include <execinfo.h>
 #define PHG_HAVE_EXECINFO 1
 #endif

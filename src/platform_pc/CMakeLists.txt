@@ -27,6 +27,7 @@ add_library(phg_platform STATIC
     mp/mp_common.c
     mp/mp_client.c
     mp/mp_ui.c
+    ui_pc.c
 )
 target_include_directories(phg_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
@@ -181,10 +182,6 @@ add_executable(phg_m2_selftest
     ${PROJECT_SOURCE_DIR}/src/filesystem.c)
 target_link_libraries(phg_m2_selftest PRIVATE phg_nitro)
 phg_low_address_link(phg_m2_selftest)
-if(APPLE)
-    # The game hooks are weak references (nitro_pc.c); ld64 needs them allowed undefined.
-    target_link_options(phg_m2_selftest PRIVATE -Wl,-undefined,dynamic_lookup)
-endif()
 if(MINGW)
     target_link_options(phg_m2_selftest PRIVATE -static)
 endif()
@@ -219,7 +216,7 @@ if(MINGW)
     target_link_options(pokeheartgold PRIVATE -static)
 endif()
 if(WIN32 AND CMAKE_C_COMPILER_ID MATCHES "Clang")
-    # lld (llvm-mingw) only: GNU ld (Linux) and ld64 (macOS) reject these.
+    # lld (llvm-mingw) only: GNU ld (Linux) rejects these.
     target_link_options(pokeheartgold PRIVATE -Wl,--error-limit=0 -Wl,--no-demangle)
 endif()
 if(CMAKE_C_COMPILER_ID MATCHES "Clang")

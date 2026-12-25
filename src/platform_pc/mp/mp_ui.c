@@ -1,25 +1,16 @@
 /* mp_ui.c - see mp_ui.h. */
 #include "mp_ui.h"
 #include "mp_client.h"
-#include "mp_font.h"
 #include "platform_pc.h"
+#include "ui_pc.h"
 
 #include <stdio.h>
 #include <string.h>
 
-#define GLYPH      8
 #define LINE       10
 #define MAX_TOASTS 3
 #define TOAST_MS   6000
 #define TOAST_COLS 30
-
-#define RGB(r, g, b) ((uint32_t)(r) | (uint32_t)(g) << 8 | (uint32_t)(b) << 16 | 0xFF000000u)
-#define C_TEXT  RGB(255, 255, 255)
-#define C_DIM   RGB(170, 180, 200)
-#define C_TITLE RGB(255, 210, 90)
-#define C_BOX   RGB(16, 22, 40)
-#define C_FIELD RGB(44, 56, 92)
-#define C_EDGE  RGB(255, 210, 90)
 
 enum { F_NAME, F_ADDRESS, F_PASSWORD, F_COUNT };
 static const char *const k_labels[F_COUNT] = { "Your name", "Server", "Password" };
@@ -28,7 +19,7 @@ static const size_t k_max[F_COUNT] = { 16, 120, 63 };   /* characters */
 static char s_field[F_COUNT][128];
 static bool s_fields_ready;
 static int  s_focus = F_ADDRESS;
-static bool s_open;
+static bool s_typing;
 
 static struct { char text[200]; uint64_t until; } s_toast[MAX_TOASTS];
 static int s_toasts;
@@ -65,7 +56,7 @@ bool mp_ui_update(void) {
             if (n > 0) {
                 toast(text);
             }
-            s_open = false;
+            mp_ui_set_typing(false);
             break;
         case MP_EVENT_JOINED:
             snprintf(text, sizeof text, "Player joined: %s", ev.text);
@@ -85,7 +76,7 @@ bool mp_ui_update(void) {
     while (s_toasts > 0 && now >= s_toast[0].until) {
         memmove(s_toast, s_toast + 1, sizeof s_toast[0] * --s_toasts);
     }
-    return s_open || s_toasts > 0;
+    return s_toasts > 0;
 }
 
 /* ----------------------------------------------------------- connection */
@@ -124,14 +115,52 @@ void pc_mp_start(const char *address, const char *password, const char *name) {
     }
 }
 
-/* ---------------------------------------------------------------- panel */
+/* ----------------------------------------------------------- online tab */
 
-void mp_ui_toggle(void) {
+static const UiRect k_fields[F_COUNT] = { { 88, 30, 158, 16 }, { 88, 52, 158, 16 }, { 88, 74, 158, 16 } };
+static const UiRect k_connect = { 88, 98, 158, 20 };
+
+/* The keyboard types in the fields instead of playing. */
+void mp_ui_set_typing(bool typing) {
     load_fields();
-    s_open = !s_open;
-    if (s_open) {
+    if (typing && !s_typing) {
         SDL_StartTextInput();
+    } else if (!typing && s_typing) {
+        SDL_StopTextInput();
     }
+    s_typing = typing;
+}
+
+bool mp_ui_typing(void) {
+    return s_typing;
+}
+
+/* Connect, cancel or disconnect, whatever the button says. */
+static void press_connect(void) {
+    if (mp_client_state() != MP_OFFLINE) {
+        mp_client_disconnect();
+        return;
+    }
+    load_fields();
+    start_connection();
+    /* found again next time; not the password: that file is plain text */
+    pc_config_set("multiplayer", "name", s_field[F_NAME]);
+    pc_config_set("multiplayer", "address", s_field[F_ADDRESS]);
+}
+
+void mp_ui_click(int x, int y) {
+    bool typing = false;
+    if (ui_inside(&k_connect, x, y)) {
+        press_connect();
+    } else if (mp_client_state() == MP_OFFLINE) {
+        for (int i = 0; i < F_COUNT; i++) {
+            if (y >= k_fields[i].y && y < k_fields[i].y + k_fields[i].h) {
+                s_focus = i;
+                typing = true;
+            }
+        }
+    }
+    mp_ui_set_typing(typing);
 }
 
 static void type_text(const char *text) {
@@ -146,9 +175,6 @@ static void type_text(const char *text) {
 }
 
 bool mp_ui_event(const SDL_Event *ev) {
-    if (!s_open) {
-        return false;
-    }
     bool offline = mp_client_state() == MP_OFFLINE;
     if (ev->type == SDL_TEXTINPUT) {
         if (offline) {
@@ -161,22 +187,18 @@ bool mp_ui_event(const SDL_Event *ev) {
     }
     SDL_Keycode k = ev->key.keysym.sym;
     if (k >= SDLK_F1 && k <= SDLK_F12) {
-        return false;   /* F6 closes the panel, the other hotkeys keep working */
+        return false;   /* the hotkeys keep working */
     }
     switch (k) {
     case SDLK_ESCAPE:
-        s_open = false;
+        mp_ui_set_typing(false);
         break;
     case SDLK_RETURN:
     case SDLK_KP_ENTER:
         if (ev->key.repeat) {
             break;
         }
-        if (offline) {
-            start_connection();
-        } else {
-            mp_client_disconnect();
-        }
+        press_connect();
         break;
     case SDLK_TAB:
     case SDLK_DOWN:
@@ -205,33 +227,7 @@ bool mp_ui_event(const SDL_Event *ev) {
     return true;
 }
 
-/* -------------------------------------------------------------- drawing */
-
-static void fill(uint32_t *fb, int x0, int y0, int w, int h, uint32_t c) {
-    for (int y = y0 < 0 ? 0 : y0; y < y0 + h && y < PC_SCREEN_H; y++) {
-        for (int x = x0 < 0 ? 0 : x0; x < x0 + w && x < PC_SCREEN_W; x++) {
-            fb[y * PC_SCREEN_W + x] = c;
-        }
-    }
-}
-
-static void print(uint32_t *fb, int x, int y, const char *s, size_t n, uint32_t c) {
-    for (size_t i = 0; i < n && s[i] != '\0'; i++, x += GLYPH) {
-        const uint8_t *g = k_mp_font[s[i] >= 0x20 && s[i] <= 0x7E ? s[i] - 0x20 : '?' - 0x20];
-        for (int row = 0; row < GLYPH; row++) {
-            for (int col = 0; col < GLYPH; col++) {
-                if (g[row] >> col & 1) {
-                    fill(fb, x + col, y + row, 1, 1, c);
-                }
-            }
-        }
-    }
-}
-
-static void draw_box(uint32_t *fb, int x, int y, int w, int h) {
-    fill(fb, x, y, w, h, C_EDGE);
-    fill(fb, x + 1, y + 1, w - 2, h - 2, C_BOX);
-}
+/* ------------------------------------------------------------- messages */
 
 /* Length of the next line of at most `cols` characters, cut at a space. */
 static size_t next_line(const char *s, size_t cols) {
@@ -260,63 +256,62 @@ static int draw_toast(uint32_t *fb, int y, const char *text) {
         }
     }
     int h = lines * LINE + 6;
-    draw_box(fb, 4, y, (int)widest * GLYPH + 8, h);
+    ui_box(fb, 4, y, (int)widest * UI_GLYPH + 8, h);
     for (int i = 0; i < lines; i++) {
-        print(fb, 8, y + 4 + i * LINE, line[i], len[i], C_TEXT);
+        ui_print(fb, 8, y + 4 + i * LINE, line[i], len[i], UI_TEXT);
     }
     return y + h + 2;
 }
 
-static void draw_panel(uint32_t *fb) {
-    const int x = 6, w = PC_SCREEN_W - 12, h = 114, y = PC_SCREEN_H - h - 4;
-    const int tx = x + 8;
+void mp_ui_draw_tab(uint32_t *fb) {
     MpState state = mp_client_state();
-    draw_box(fb, x, y, w, h);
-    print(fb, tx, y + 7, "MULTIPLAYER", 99, C_TITLE);
+    load_fields();
     if (state == MP_ONLINE) {
         MpPlayer players[MP_CLIENT_PLAYERS];
         int me = mp_client_players(players);
-        print(fb, tx, y + 22, "Players online:", 99, C_DIM);
+        ui_print(fb, 12, 30, "Players online", 99, UI_DIM);
         for (int i = 0, row = 0; i < MP_CLIENT_PLAYERS; i++) {
             if (players[i].online) {
                 char text[40];
                 snprintf(text, sizeof text, "%s%s", players[i].name, i == me ? " (you)" : "");
-                print(fb, tx + 8, y + 36 + row++ * 12, text, 99, C_TEXT);
+                ui_print(fb, 20, 44 + row++ * 12, text, 99, UI_TEXT);
             }
         }
     } else {
-        const int fx = tx + 10 * GLYPH, cols = 18;
         for (int i = 0; i < F_COUNT; i++) {
-            int fy = y + 22 + i * 16;
-            char shown[128];
+            const UiRect *r = &k_fields[i];
+            const int cols = (r->w - 6) / UI_GLYPH;
+            bool here = s_typing && i == s_focus && state == MP_OFFLINE;
+            char shown[130];
             snprintf(shown, sizeof shown, "%s", s_field[i]);
             if (i == F_PASSWORD) {
                 memset(shown, '*', strlen(shown));
             }
-            if (i == s_focus && state == MP_OFFLINE) {
+            if (here) {
                 strcat(shown, "_");   /* k_max leaves room */
             }
             int n = (int)strlen(shown);
-            print(fb, tx, fy + 2, k_labels[i], 99, i == s_focus ? C_TEXT : C_DIM);
-            fill(fb, fx - 3, fy - 1, cols * GLYPH + 6, 13, C_FIELD);
-            print(fb, fx, fy + 2, n > cols ? shown + n - cols : shown, 99, C_TEXT);
-        }
-        if (state == MP_CONNECTING) {
-            print(fb, tx, y + 74, "Connecting...", 99, C_TITLE);
+            ui_print(fb, 12, r->y + 4, k_labels[i], 99, here ? UI_TEXT : UI_DIM);
+            if (here) {
+                ui_fill(fb, r->x - 1, r->y - 1, r->w + 2, r->h + 2, UI_EDGE);
+            }
+            ui_fill(fb, r->x, r->y, r->w, r->h, UI_FIELD);
+            ui_print(fb, r->x + 3, r->y + 4, n > cols ? shown + n - cols : shown, 99, UI_TEXT);
         }
     }
-    print(fb, tx, y + 88,
-          state == MP_ONLINE       ? "Enter: disconnect  Esc: close"
-          : state == MP_CONNECTING ? "Enter: cancel  Esc: close"
-                                   : "Enter: connect  Tab: next",
-          29, C_DIM);
-    print(fb, tx, y + 101, mp_client_version(), 29, C_DIM);
+    ui_button(fb, &k_connect, state == MP_ONLINE ? "Disconnect" : state == MP_CONNECTING ? "Cancel" : "Connect",
+              state == MP_OFFLINE);
+    ui_print(fb, 12, 130,
+             state == MP_ONLINE       ? "Connected."
+             : state == MP_CONNECTING ? "Connecting..."
+             : s_typing               ? "Enter: connect  Esc: stop"
+                                      : "Click a line to type in it.",
+             30, UI_DIM);
+    ui_print(fb, 12, 160, "Everyone needs this version:", 99, UI_DIM);
+    ui_print(fb, 12, 174, mp_client_version(), 30, UI_DIM);
 }
 
-void mp_ui_draw(uint32_t *fb) {
-    if (s_open) {
-        draw_panel(fb);
-    }
+void mp_ui_draw_messages(uint32_t *fb) {
     int y = 4;
     for (int i = 0; i < s_toasts; i++) {
         y = draw_toast(fb, y, s_toast[i].text);

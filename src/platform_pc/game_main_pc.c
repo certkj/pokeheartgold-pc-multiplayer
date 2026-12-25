@@ -128,6 +128,7 @@ int main(int argc, char **argv) {
     }
     pc_input_init();
     pc_audio_init();
+    pc_audio_set_volume(cfg->volume);
     pc_nitro_set_window(TRUE);
     if (lang == NULL && cfg->language[0] != '\0' && !is_auto(cfg->language)) {
         lang = cfg->language;              /* config.ini [options] language */
