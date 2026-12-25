@@ -743,6 +743,9 @@ void CallTask_LinkBattle(TaskManager *taskManager, void *partySlots, u32 battleT
     setup = BattleSetup_New(HEAP_ID_FIELD2, battleType);
 
     BattleSetup_InitForLinkBattle(setup, fieldSystem, partySlots);
+#ifdef PLATFORM_PC
+    HealParty(setup->party[BATTLER_PLAYER]); // a copy: battles between players start in full health and leave no trace
+#endif
 
     encounter = Encounter_New(setup, BattleSetup_GetWildTransitionEffect(setup), BattleSetup_GetWildBattleMusic(setup), NULL);
     TaskManager_Call(taskManager, Task_LinkBattle, encounter);
