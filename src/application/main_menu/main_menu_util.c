@@ -171,7 +171,11 @@ BOOL MainMenuUtil_ReadCartridgeGift(void *dest, int size) {
 }
 
 void MainMenuUtil_InitWork(enum HeapID heapID) {
+#ifdef PLATFORM_PC
+    memset(&gMainMenuUtilWork, 0, sizeof gMainMenuUtilWork); // not next to gMainMenuUtilCryptoHeapId here
+#else
     memset(&gMainMenuUtilCryptoHeapId + 1, 0, sizeof(MainMenuUtilWork));
+#endif
     gMainMenuUtilWork.unk_004 = 1;
     gMainMenuUtilWork.heapId = heapID;
 }

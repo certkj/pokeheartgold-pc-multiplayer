@@ -34,6 +34,21 @@ u32 NNS_G3dAnmObjCalcSizeRequired(const void *pResAnm, const NNSG3dResMdl *pResM
     }
 }
 
+#ifdef PLATFORM_PC
+// The first entry's category is not in the extracted data (it ends up as
+// padding there), so material animations never started: the table in full.
+static const struct {
+    u8 category0;
+    u16 category1;
+} sPcAnmCategories[] = {
+    { 'M', 'A' | 'M' << 8 },
+    { 'M', 'P' | 'T' << 8 },
+    { 'M', 'A' | 'T' << 8 },
+    { 'V', 'A' | 'V' << 8 },
+    { 'J', 'A' | 'C' << 8 },
+};
+#endif
+
 #pragma force_active on
 
 void NNS_G3dAnmObjInit(NNSG3dAnmObj *pAnmObj, void *pResAnm, const NNSG3dResMdl *pResMdl, const NNSG3dResTex *pResTex) {
@@ -51,7 +66,11 @@ void NNS_G3dAnmObjInit(NNSG3dAnmObj *pAnmObj, void *pResAnm, const NNSG3dResMdl 
     if (i < count) {
         u8 category0 = pHeader->category0;
         do {
+#ifdef PLATFORM_PC
+            if (i < sizeof sPcAnmCategories / sizeof sPcAnmCategories[0] && category0 == sPcAnmCategories[i].category0 && pHeader->category1 == sPcAnmCategories[i].category1) {
+#else
             if (category0 == gAnmObjInitFuncs[i].category0 && pHeader->category1 == gAnmObjInitFuncs[i].category1) {
+#endif
                 G3dAnmObjInitFunc func = *(G3dAnmObjInitFunc *)((u8 *)gAnmObjInitFuncsFirstFunc + i * sizeof(G3dAnmObjInitEntry));
                 if (!func) {
                     return;
