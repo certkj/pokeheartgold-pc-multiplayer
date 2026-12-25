@@ -919,7 +919,11 @@ static BOOL MapObjectManager_IsModelInUse(MapObjectManager *manager, u32 modelId
 static BOOL MapObjectManager_IsSequenceInUse(MapObjectManager *manager, u32 sequenceId, LocalMapObject *skip) {
     s32 index = 0;
     LocalMapObject *object = NULL;
+#ifdef PLATFORM_PC
+    u32 spriteId = 0; // else graphics still in use are freed: crash at the apricorn trees
+#else
     u32 spriteId;
+#endif
     while (MapObjectManager_GetNextObjectWithFlagFromIndex(manager, &object, &index, MAPOBJECTFLAG_ACTIVE) == TRUE) {
         if ((skip == NULL || object != skip) && spriteId != MAP_OBJECT_GFX_ID_INVALID && MapObject_GetEffectFlags(object)->drawType == 1 && (spriteId = MapObject_GetSpriteID(object)) != MAP_OBJECT_GFX_ID_INVALID && SpriteId_GetBillboardSequenceId(spriteId) == sequenceId) {
             return TRUE;

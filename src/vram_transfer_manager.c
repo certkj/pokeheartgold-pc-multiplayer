@@ -28,6 +28,14 @@ void GF_DestroyVramTransferManager(void) {
 
 BOOL GF_CreateNewVramTransferTask(NNS_GFD_DST_TYPE type, u32 dstAddr, void *pSrc, u32 szByte) {
     GF_ASSERT(sVramTransferManager != NULL);
+#ifdef PLATFORM_PC
+    // A new billboard starts with the frame number of the last one, which its
+    // texture may not have (the tree an apricorn was taken from): the DS copies
+    // from address 0 until the right frame is set, here that is a crash.
+    if (pSrc == NULL) {
+        return TRUE;
+    }
+#endif
     sVramTransferManager->nCur++;
 
     if (sVramTransferManager->nCur >= sVramTransferManager->nMax) {

@@ -23,9 +23,16 @@ typedef struct LnkTexVramSlotTable {
     LnkTexVramSlot slot[4];
 } LnkTexVramSlotTable;
 
+#ifdef PLATFORM_PC
+LnkTexVramManager gPcLnkTexVramManager;
+#define gLnkTexVramFreeList    gPcLnkTexVramManager.freeList
+#define gLnkTexVramFreeList4x4 gPcLnkTexVramManager.freeListFor4x4
+#define gLnkTexVramWork        gPcLnkTexVramManager.work
+#else
 LnkVramBlock *gLnkTexVramFreeList4x4; // free list for 4x4-compressed texel data
 LnkVramBlock *gLnkTexVramFreeList;    // free list for other textures (start of the whole manager state)
 LnkTexVramManagerWork gLnkTexVramWork;
+#endif
 
 extern const LnkTexVramSlotTable gLnkTexVramSlotTable;
 

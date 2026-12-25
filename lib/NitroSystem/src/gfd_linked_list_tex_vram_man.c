@@ -3,9 +3,16 @@
 
 // The manager state is defined (as three objects) next to NNS_GfdResetLnkTexVramState; the init and
 // alloc code addresses all of it through its first object.
+#ifdef PLATFORM_PC
+extern LnkTexVramManager gPcLnkTexVramManager; // really one object
+#define gLnkTexVramFreeList    gPcLnkTexVramManager
+#define gLnkTexVramFreeList4x4 gPcLnkTexVramManager.freeListFor4x4
+#define gLnkTexVramWork        gPcLnkTexVramManager.work
+#else
 extern LnkTexVramManager gLnkTexVramFreeList;
 extern LnkVramBlock *gLnkTexVramFreeList4x4; // free list for 4x4-compressed texel data
 extern LnkTexVramManagerWork gLnkTexVramWork;
+#endif
 
 u32 NNS_GfdGetLnkTexVramManagerWorkSize(u32 numMemBlk) {
 #ifdef PLATFORM_PC
