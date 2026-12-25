@@ -576,7 +576,7 @@ void pc_nitro_vblank(void) {
         }
     }
     {
-        /* PHG_TEST_TRAINER=ID[:FRAME][,...]: start trainer battles from the
+        /* PHG_TEST_TRAINER=ID[+ID2][:FRAME][,...]: start trainer battles from the
          * field (each once the field is idle, after FRAME). */
         static int tr_n = -1, tr_next;
         static unsigned tr_id[16], tr_at[16];
@@ -585,9 +585,11 @@ void pc_nitro_vblank(void) {
             tr_n = 0;
             while (w != NULL && tr_n < 16) {
                 tr_at[tr_n] = 0;
-                if (sscanf(w, "%u:%u", &tr_id[tr_n], &tr_at[tr_n]) < 1) {
+                unsigned second = 0;
+                if (sscanf(w, "%u+%u:%u", &tr_id[tr_n], &second, &tr_at[tr_n]) < 2 && sscanf(w, "%u:%u", &tr_id[tr_n], &tr_at[tr_n]) < 1) {
                     break;
                 }
+                tr_id[tr_n] |= second << 16;
                 tr_n++;
                 w = strchr(w, ',');
                 w = w != NULL ? w + 1 : NULL;

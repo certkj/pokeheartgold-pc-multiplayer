@@ -59,7 +59,11 @@ static void *BattleScriptGetVarPointer(BattleSystem *battleSystem, BattleContext
 static int BattleSystem_GetBattlerIDBySide(BattleSystem *battleSystem, BattleContext *ctx, int side);
 static void BattlerSetAbility(BattleContext *ctx, u8 battlerID, u8 ability);
 static void BattlerSetItem(BattleContext *ctx, u8 battlerId, u16 item);
+#ifdef PLATFORM_PC
+void BattleScript_CalcEffortValues(Party *party, int slot, u32 species, u32 form); // also for mp_coop.c
+#else
 static void BattleScript_CalcEffortValues(Party *party, int slot, u32 species, u32 form);
+#endif
 static u32 BattleSystem_CalculateBallShakes(BattleSystem *battleSystem, BattleContext *ctx);
 static s32 GetMonWeight(u16 species);
 static void InitBattleMsgData(BattleContext *ctx, BattleMessageData *msgdata);
@@ -6564,7 +6568,11 @@ static void Task_GetExp(SysTask *task, void *inData) {
     }
 }
 
+#ifdef PLATFORM_PC
+void BattleScript_CalcEffortValues(Party *party, int partySlot, u32 species, u32 form) {
+#else
 static void BattleScript_CalcEffortValues(Party *party, int partySlot, u32 species, u32 form) {
+#endif
     u8 stat_evs[6];
     s32 stat;
     u16 totalEVs;

@@ -77,6 +77,10 @@
 #include "platform_pc/mp/mp_link.h"
 #endif
 
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_coop.h"
+#endif
+
 static BOOL Battle_IsLeagueTrainerClass(int trainerClass);
 static GF3DVramMan *Battle_Create3DVramMan(void);
 static void Battle_Setup3D(void);
@@ -421,6 +425,11 @@ void Battle_BattleExit(OverlayManager *man) {
     int color;
     int i;
 
+#ifdef PLATFORM_PC
+    if (pc_mp_coop_battle()) {
+        pc_mp_coop_battle_over(battleSystem);
+    }
+#endif
     setup->randSeed = battleSystem->randTemp;
     setup->battleSpecial = battleSystem->battleSpecial;
     if (!(battleSystem->battleSpecial & BATTLE_SPECIAL_RECORDING)) {

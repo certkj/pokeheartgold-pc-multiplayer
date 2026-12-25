@@ -41,6 +41,10 @@
 #include "gear_phone_ring_manager.h"
 #include "use_item_on_mon.h"
 
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_coop.h"
+#endif
+
 static BOOL Task_StartBattle(TaskManager *taskManager);
 static void CallTask_StartBattle(TaskManager *taskManager, BattleSetup *setup);
 static Encounter *Encounter_New(BattleSetup *setup, s32 effect, s32 bgm, u32 *winFlag);
@@ -223,6 +227,60 @@ static BOOL Task_LinkBattle(TaskManager *taskManager) {
     }
     return FALSE;
 }
+
+#ifdef PLATFORM_PC
+// Task_StartEncounter for a trainer battle fought with a friend: the results
+// are already in the save (pc_mp_coop_battle_over). A battle that ended without
+// a result (the friend is gone) goes back to the overworld too.
+static BOOL Task_CoopEncounter(TaskManager *taskManager) {
+    FieldSystem *fieldSystem = TaskManager_GetFieldSystem(taskManager);
+    Encounter *encounter = TaskManager_GetEnvironment(taskManager);
+    u32 *state = TaskManager_GetStatePtr(taskManager);
+
+    switch (*state) {
+    case 0:
+        MapObjectManager_PauseAllMovement(fieldSystem->mapObjectManager);
+        CallTask_BattleTransition(taskManager, encounter->effect, encounter->bgm);
+        (*state)++;
+        break;
+    case 1:
+        CallTask_LeaveOverworld(taskManager);
+        (*state)++;
+        break;
+    case 2:
+        CallTask_StartBattle(taskManager, encounter->setup);
+        (*state)++;
+        break;
+    case 3:
+        fieldSystem->encounterInhibitSteps = 0;
+        fieldSystem->reverseTurnFrameSteps = 0;
+        if (Encounter_GetResult(encounter, fieldSystem) == FALSE && encounter->setup->winFlag != BATTLE_OUTCOME_NONE) {
+            if (!pc_mp_coop_harmless()) {
+                Encounter_Delete(encounter);
+                return TRUE;
+            }
+            HealParty(SaveArray_Party_Get(fieldSystem->saveData));
+        }
+        CallTask_RestoreOverworld(taskManager);
+        (*state)++;
+        break;
+    case 4:
+        MapObjectManager_UnpauseAllMovement(fieldSystem->mapObjectManager);
+        CallTask_FadeFromBlack(taskManager);
+        (*state)++;
+        break;
+    case 5:
+        Encounter_Delete(encounter);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+void pc_CallTask_CoopEncounter(TaskManager *taskManager, BattleSetup *setup, u32 *winFlag) {
+    Encounter *encounter = Encounter_New(setup, BattleSetup_GetWildTransitionEffect(setup), BattleSetup_GetWildBattleMusic(setup), winFlag);
+    TaskManager_Call(taskManager, Task_CoopEncounter, encounter);
+}
+#endif
 
 static BOOL Task_WifiClubBattle(TaskManager *taskManager) {
     FieldSystem *fieldSystem = TaskManager_GetFieldSystem(taskManager);
@@ -698,6 +756,11 @@ void SetupAndStartTrainerBattle(TaskManager *taskManager, u32 opponentTrainer1, 
     BattleSetup *setup;
     FieldSystem *fieldSystem = TaskManager_GetFieldSystem(taskManager);
 
+#ifdef PLATFORM_PC
+    if (pc_mp_coop_offer(taskManager, opponentTrainer1, opponentTrainer2, followerTrainerNum, a4, a5, heapID, winFlag)) {
+        return;
+    }
+#endif
     if (opponentTrainer2 != 0 && opponentTrainer1 != opponentTrainer2) {
         if (followerTrainerNum == 0) {
             battleType = (BATTLE_TYPE_TRAINER | BATTLE_TYPE_DOUBLES | BATTLE_TYPE_TAG);

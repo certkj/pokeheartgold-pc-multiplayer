@@ -22,6 +22,10 @@
 #include "sound.h"
 #include "communication_core.h"
 
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_coop.h"
+#endif
+
 static void BattleControllerPlayer_GetBattleMon(BattleSystem *battleSystem, BattleContext *ctx);
 static void BattleControllerPlayer_StartEncounter(BattleSystem *battleSystem, BattleContext *ctx);
 static void BattleControllerPlayer_TrainerMessage(BattleSystem *battleSystem, BattleContext *ctx);
@@ -534,6 +538,15 @@ static void BattleControllerPlayer_SelectionScreenInput(BattleSystem *battleSyst
             }
             break;
         case SSI_STATE_11: // Flee after a mon fainted..?
+#ifdef PLATFORM_PC
+            if (pc_mp_coop_battle()) {
+                msg.tag = TAG_NONE;
+                msg.id = msg_0197_00793; // There's no running from a Trainer battle!
+                BattleController_EmitPrintSelectionMessage(battleSystem, battlerId, msg);
+                ctx->selectionState[battlerId] = SSI_STATE_15;
+                ctx->selectionNextState[battlerId] = SSI_STATE_SELECT_COMMAND_INIT;
+            } else
+#endif
             if (battleType & BATTLE_TYPE_FRONTIER) {
                 BattleController_EmitDrawYesNoBox(battleSystem, ctx, battlerId, 955, 0, 0, 0);
                 ctx->selectionState[battlerId] = SSI_STATE_12;

@@ -19,6 +19,10 @@
 #include "script_pokemon_util.h"
 #include "sys_flags.h"
 
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_coop.h"
+#endif
+
 typedef struct BattleIntroMusic {
     u16 transition;
     u16 music;
@@ -136,6 +140,11 @@ static const BattleIntroMusic sBattleIntroEffectsAndMusic[45] = {
 static u32 BattleSetup_GetTransitionAndMusicParam(BattleSetup *setup) {
     u32 battleType = setup->battleType;
     u32 param;
+#ifdef PLATFORM_PC
+    if (pc_mp_coop_battle()) {
+        battleType = BATTLE_TYPE_TRAINER; // as if the player fought alone
+    }
+#endif
     if (battleType & BATTLE_TYPE_TRAINER) {
         param = NPCTrainerGetBattleIntroAndMusicParam(setup->trainer[BATTLER_ENEMY].data.trainerClass);
         if (battleType & BATTLE_TYPE_FRONTIER) {

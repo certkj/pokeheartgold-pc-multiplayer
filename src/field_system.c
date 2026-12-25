@@ -215,7 +215,7 @@ void pc_test_warp(u32 mapId, u32 x, u32 z) {
     FieldSystem_CreateTask(sFieldSysPtr, PcTestTask_Warp, NULL);
 }
 
-// Test hook PHG_TEST_TRAINER=ID[:FRAME][,...]: start a trainer battle from
+// Test hook PHG_TEST_TRAINER=ID[+ID2][:FRAME][,...]: start a trainer battle from
 // the field, like the script command TrainerBattle (bypasses story gates).
 #include "encounter.h"
 static u32 sPcTrainerId;
@@ -224,7 +224,7 @@ static BOOL PcTestTask_Trainer(TaskManager *taskman) {
     u32 *state = TaskManager_GetStatePtr(taskman);
     if (*state == 0) {
         *state = 1;
-        SetupAndStartTrainerBattle(taskman, sPcTrainerId, 0, 0, 0, 0, HEAP_ID_FIELD2, &sPcTrainerWinFlag);
+        SetupAndStartTrainerBattle(taskman, sPcTrainerId & 0xFFFF, sPcTrainerId >> 16, 0, 0, 0, HEAP_ID_FIELD2, &sPcTrainerWinFlag);
         return FALSE;
     }
     pc_log("test: trainer %u battle over, win flag %u", (unsigned)sPcTrainerId, (unsigned)sPcTrainerWinFlag);

@@ -13,70 +13,53 @@
  * game's wireless link.
  *
  * Asking by talking to a player, in a task of the overworld with the game's
- * message box, and the character table are learnt from MultiMon's
- * pc_challenge.c, https://github.com/Heyitstyler/MultiMon (MIT, Copyright (c)
+ * message box, is learnt from MultiMon's pc_challenge.c, https://github.com/Heyitstyler/MultiMon (MIT, Copyright (c)
  * 2026 Heyitstyler).
  */
 #include "global.h"
 
 #include "constants/battle.h"
-#include "constants/charcode.h"
 #include "constants/comm_type.h"
 #include "constants/field/map_load.h"
 
-#include "bg_window.h"
 #include "comm_state.h"
 #include "comm_state_internal.h"
 #include "comm_wireless.h"
 #include "communication_core.h"
 #include "communication_player_state.h"
-#include "dialog_box.h"
 #include "encounter.h"
 #include "field_overworld_restore.h"
 #include "field_overworld_transition.h"
 #include "field_system.h"
 #include "launch_application.h"
 #include "link_synchronization.h"
-#include "list_menu_2d.h"
 #include "map_object.h"
 #include "player_avatar.h"
 #include "player_data.h"
-#include "pm_string.h"
-#include "render_window.h"
 #include "save_arrays.h"
 #include "script_pokemon_util.h"
 #include "system.h"
-#include "text.h"
 
 #include "../nitro/nitro_pc.h"
 #include "mp_client.h"
+#include "mp_coop.h"
+#include "mp_dialog.h"
 #include "mp_field.h"
 #include "mp_link.h"
 #include "platform_pc.h"
 
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
 enum { K_INVITE = 1, K_ANSWER, K_CANCEL, K_START, K_LEAVE, K_RADIO };
 
-typedef enum {
-    ACT_TRADE,
-    ACT_SINGLE,
-    ACT_DOUBLE,
-    ACT_MULTI,     /* four players, 2 on 2; extra: the inviter's partner */
-    ACT_COUNT,
-} Activity;
-
-#define MAX_EXTRA     64
 #define CONNECT_TIME  (30 * 60)   /* frames for all games to be linked */
-#define FRAME_TILE    0x3D9       /* the menu frame, as ScrCmd_YesNo loads it */
 
 /* An invitation received, waiting for our player to be free. */
 typedef struct {
     BOOL waiting;
     u8 session, activity;
-    u8 extra[MAX_EXTRA];
+    u8 extra[MP_MAX_EXTRA];
     int extraSize;
 } Invitation;
 
@@ -93,7 +76,7 @@ typedef struct {
     int me, count;                /* AIDs */
     u8 player[MP_CLIENT_PLAYERS];
     u32 serial[MP_CLIENT_PLAYERS];
-    u8 extra[MAX_EXTRA];
+    u8 extra[MP_MAX_EXTRA];
     int extraSize;
 } Session;
 
@@ -146,7 +129,7 @@ static void SendRadio(u8 aids, const u8 *packet, size_t size) {
 }
 
 static void Ask(u8 players, u8 activity, const void *extra, int extraSize) {
-    u8 data[1 + MAX_EXTRA];
+    u8 data[1 + MP_MAX_EXTRA];
     memset(&sAsking, 0, sizeof sAsking);
     sAsking.active = TRUE;
     sAsking.session = sMe << 6 | (++sSessionCounter & 0x3F);
@@ -192,7 +175,7 @@ static void Session_End(void) {
 
 /* Our invitation was accepted: `players` in the order of their AIDs, us first. */
 static void StartAsLeader(const u8 *players, int count, const void *extra, int extraSize) {
-    u8 data[2 + MP_CLIENT_PLAYERS + MAX_EXTRA], members = 0;
+    u8 data[2 + MP_CLIENT_PLAYERS + MP_MAX_EXTRA], members = 0;
     data[0] = sAsking.activity;
     data[1] = count;
     for (int i = 0; i < count; i++) {
@@ -211,7 +194,7 @@ static void MemberLost(int aid) {
     }
     pc_log("mp: %s left the session", Name(sSession.player[aid]));
     sSession.lost = TRUE;
-    if (sSession.activity == ACT_TRADE) {
+    if (sSession.activity == MP_TRADE) {
         pc_wm_player_left(aid);
     } else {
         pc_wm_silence();   /* the battle ends by itself: see pc_mp_link_lost */
@@ -227,12 +210,13 @@ static int AidOf(int player) {
     return -1;
 }
 
-static const char *const sWants[ACT_COUNT] = { "trade", "battle", "have a double battle", "battle 2 on 2" };
+static const char *const sWants[MP_ACTIVITY_COUNT] = { "trade", "battle", "have a double battle", "battle 2 on 2",
+    "fight a trainer with you" };
 
 static void OnStart(int from, u8 session, const u8 *data, int size) {
     Invitation *inv = &sInvitation[from];
     BOOL valid = size >= 2 && data[1] >= 2 && data[1] <= MP_CLIENT_PLAYERS && size >= 2 + data[1]
-        && size - 2 - data[1] <= MAX_EXTRA && data[0] < ACT_COUNT && data[2] == from;
+        && size - 2 - data[1] <= MP_MAX_EXTRA && data[0] < MP_ACTIVITY_COUNT && data[2] == from;
     BOOL member = FALSE;
     for (int i = 0; valid && i < data[1]; i++) {
         valid = data[2 + i] < MP_CLIENT_PLAYERS && sPlayers[data[2 + i]].online;
@@ -255,7 +239,7 @@ static void OnMessage(int from, const u8 *message, int size) {
     size -= 2;
     switch (kind) {
     case K_INVITE:
-        if (size < 1 || data[0] >= ACT_COUNT || size - 1 > MAX_EXTRA) {
+        if (size < 1 || data[0] >= MP_ACTIVITY_COUNT || size - 1 > MP_MAX_EXTRA) {
             SendAnswer(from, session, 0);
             break;
         }
@@ -295,138 +279,6 @@ static void OnMessage(int from, const u8 *message, int size) {
     }
 }
 
-/* ---------------------------------------------------------- message box */
-
-static Window sWindow;
-static BOOL sBoxOpen;
-static u8 sPrinter;
-static String *sText;   /* the printer reads it until it is done */
-static struct ListMenu2D *sMenu;
-
-#define E_ACUTE "\x01"   /* the e of Pokemon */
-
-/* ASCII to the game's characters (charmap.txt); anything else shows as '?'. */
-static u16 Glyph(char c) {
-    static const char signs[] = " !?,./'\"()+-*#=&~:;@%$_\n" E_ACUTE;
-    static const u16 codes[] = { 0x1DE, 0x1AB, 0x1AC, 0x1AD, 0x1AE, 0x1B1, 0x1B3, 0x1B4, 0x1B9, 0x1BA, 0x1BD, 0x1BE,
-        0x1BF, 0x1C0, 0x1C1, 0x1C2, 0x1C3, 0x1C4, 0x1C5, 0x1D0, 0x1D2, 0x1A8, 0x1E9, 0xE000, 0x188 };
-    _Static_assert(sizeof signs - 1 == sizeof codes / sizeof codes[0], "one code per character");
-    if (c >= 'A' && c <= 'Z') {
-        return 0x12B + (c - 'A');
-    }
-    if (c >= 'a' && c <= 'z') {
-        return 0x145 + (c - 'a');
-    }
-    if (c >= '0' && c <= '9') {
-        return 0x121 + (c - '0');
-    }
-    const char *p = c != '\0' ? strchr(signs, c) : NULL;
-    return p != NULL ? codes[p - signs] : 0x1AC;
-}
-
-static void SetText(String *string, const char *text) {
-    u16 chars[200];
-    int n = 0;
-    for (; text[n] != '\0' && n < 199; n++) {
-        chars[n] = Glyph(text[n]);
-    }
-    chars[n] = EOS;
-    CopyU16ArrayToString(string, chars);
-}
-
-static BOOL Printed(void) {
-    return !sBoxOpen || DialogBox_IsPrintFinished(sPrinter);
-}
-
-/* A message of two lines at most, in the game's message box. */
-__attribute__((format(printf, 2, 3))) static void Say(FieldSystem *fieldSystem, const char *format, ...) {
-    char text[200];
-    va_list ap;
-    va_start(ap, format);
-    vsnprintf(text, sizeof text, format, ap);
-    va_end(ap);
-    Options *options = Save_PlayerData_GetOptionsAddr(fieldSystem->saveData);
-    if (!sBoxOpen) {
-        InitWindow(&sWindow);
-        sText = String_New(200, HEAP_ID_FIELD1);
-        DialogBox_AddWindowToLayer3(fieldSystem->bgConfig, &sWindow, GF_BG_LYR_MAIN_3);
-        DialogBox_LoadFrame(&sWindow, options);
-        fieldSystem->textbox_open = TRUE;
-        sBoxOpen = TRUE;
-    } else if (!Printed()) {
-        RemoveTextPrinter(sPrinter);
-    }
-    SetText(sText, text);
-    DialogBox_Clear(&sWindow);
-    sPrinter = DialogBox_PrintMessage(&sWindow, sText, options, TRUE);
-    for (char *c = text; *c != '\0'; c++) {
-        *c = *c == '\n' ? ' ' : *c == E_ACUTE[0] ? 'e' : *c;
-    }
-    pc_log("mp: \"%s\"", text);
-}
-
-static void CloseBox(FieldSystem *fieldSystem) {
-    if (sBoxOpen) {
-        if (!Printed()) {
-            RemoveTextPrinter(sPrinter);
-        }
-        ClearFrameAndWindow2(&sWindow, FALSE);
-        RemoveWindow(&sWindow);
-        String_Delete(sText);
-        fieldSystem->textbox_open = FALSE;
-        sBoxOpen = FALSE;
-    }
-}
-
-/* A menu above the right end of the message box. */
-static void OpenMenu(FieldSystem *fieldSystem, const char *const *labels, const int *values, int count, int width) {
-    struct ListMenu2DTemplate template = { 0 };
-    WindowTemplate window = {
-        .bgId = 3, .left = 31 - width, .top = 17 - count * 2, .width = width, .height = count * 2, .palette = 13,
-        .baseTile = 0x237 - width * count * 2,
-    };
-    String *string = String_New(40, HEAP_ID_FIELD1);
-    LoadUserFrameGfx1(fieldSystem->bgConfig, GF_BG_LYR_MAIN_3, FRAME_TILE, 11, 0, HEAP_ID_FIELD1);
-    template.items = ListMenuItems_New(count, HEAP_ID_FIELD1);
-    for (int i = 0; i < count; i++) {
-        SetText(string, labels[i]);
-        ListMenuItems_AddItem(template.items, string, values[i]);
-    }
-    String_Delete(string);
-    template.window = AllocWindows(HEAP_ID_FIELD1, 1);
-    template.itemsWide = 1;
-    template.itemsHigh = count;
-    AddWindow(fieldSystem->bgConfig, template.window, &window);
-    DrawFrameAndWindow1(template.window, TRUE, FRAME_TILE, 11);
-    sMenu = Create2dMenu(&template, 0, HEAP_ID_FIELD1);
-}
-
-static void OpenYesNo(FieldSystem *fieldSystem) {
-    static const char *const labels[2] = { "YES", "NO" };
-    static const int values[2] = { 1, 0 };
-    OpenMenu(fieldSystem, labels, values, 2, 6);
-}
-
-/* LIST_NOTHING_CHOSEN while the player chooses; LIST_CANCEL for B. */
-static int MenuChoice(void) {
-    int choice = Handle2dMenuInput_DeleteOnFinish(sMenu, HEAP_ID_FIELD1);
-    if (choice != LIST_NOTHING_CHOSEN) {
-        sMenu = NULL;
-    }
-    return choice;
-}
-
-static void CloseMenu(void) {
-    if (sMenu != NULL) {
-        Clear2dMenuWindowAndDelete(sMenu, HEAP_ID_FIELD1);
-        sMenu = NULL;
-    }
-}
-
-static BOOL Pressed(int buttons) {
-    return (gSystem.newKeys & buttons) != 0;
-}
-
 /* ------------------------------------------------------ linking the games */
 
 typedef struct {
@@ -434,8 +286,8 @@ typedef struct {
     BOOL *ok;
 } LinkTask;
 
-static const s8 sLinkModes[ACT_COUNT] = {
-    COMM_TYPE_TRADE, COMM_TYPE_SINGLE_BATTLE, COMM_TYPE_DOUBLE_BATTLE, COMM_TYPE_MULTI_BATTLE_1,
+static const s8 sLinkModes[MP_ACTIVITY_COUNT] = {
+    COMM_TYPE_TRADE, COMM_TYPE_SINGLE_BATTLE, COMM_TYPE_DOUBLE_BATTLE, COMM_TYPE_MULTI_BATTLE_1, COMM_TYPE_BATTLE_TOWER,
 };
 
 static BOOL AllPlayersKnown(void) {
@@ -552,7 +404,7 @@ typedef struct {
     int step;
     int peer;             /* who we talk to, or who invited us */
     int activity;
-    int partner;          /* ACT_MULTI: on the inviter's side */
+    int partner;          /* MP_MULTI: on the inviter's side */
     BOOL linked;
     int frames;
 } Meeting;
@@ -571,14 +423,14 @@ static int CountUsable(FieldSystem *fieldSystem) {
 /* Why this player cannot take part, or NULL. */
 static const char *Obstacle(FieldSystem *fieldSystem, int activity) {
     Party *party = SaveArray_Party_Get(fieldSystem->saveData);
-    if (activity == ACT_TRADE) {
-        return Party_GetCount(party) < 2 ? "You need two Pok" E_ACUTE "mon to trade one." : NULL;
+    if (activity == MP_TRADE) {
+        return Party_GetCount(party) < 2 ? "You need two Pok" DIALOG_E_ACUTE "mon to trade one." : NULL;
     }
     if (CountUsable(fieldSystem) < 1) {
-        return "You have no Pok" E_ACUTE "mon that can battle.";
+        return "You have no Pok" DIALOG_E_ACUTE "mon that can battle.";
     }
-    if (activity == ACT_DOUBLE && CountUsable(fieldSystem) < 2) {
-        return "A double battle needs two\nPok" E_ACUTE "mon that can battle.";
+    if (activity == MP_DOUBLE && CountUsable(fieldSystem) < 2) {
+        return "A double battle needs two\nPok" DIALOG_E_ACUTE "mon that can battle.";
     }
     return NULL;
 }
@@ -588,22 +440,22 @@ static void Meeting_OpenMenu(FieldSystem *fieldSystem) {
     const char *shown[5];
     int values[5], n = 0;
     for (int i = 0; i < 5; i++) {
-        if (i != ACT_MULTI || (OnlineMask() | 1 << sMe) == 0xF) {   /* four players */
+        if (i != MP_MULTI || (OnlineMask() | 1 << sMe) == 0xF) {   /* four players */
             shown[n] = labels[i];
-            values[n++] = i < ACT_COUNT ? i : LIST_CANCEL;
+            values[n++] = i < 4 ? i : LIST_CANCEL;
         }
     }
-    OpenMenu(fieldSystem, shown, values, n, 13);
+    Dialog_OpenMenu(fieldSystem, shown, values, n, 13);
 }
 
 static void Meeting_Invite(FieldSystem *fieldSystem, Meeting *m) {
     u8 partner = m->peer;
-    if (m->activity == ACT_MULTI) {
-        Ask(OnlineMask(), ACT_MULTI, &partner, 1);
-        Say(fieldSystem, "Waiting for the other players...\nPress B to cancel.");
+    if (m->activity == MP_MULTI) {
+        Ask(OnlineMask(), MP_MULTI, &partner, 1);
+        Dialog_Say(fieldSystem, "Waiting for the other players...\nPress B to cancel.");
     } else {
         Ask(1 << m->peer, m->activity, NULL, 0);
-        Say(fieldSystem, "Waiting for %s...\nPress B to cancel.", Name(m->peer));
+        Dialog_Say(fieldSystem, "Waiting for %s...\nPress B to cancel.", Name(m->peer));
     }
 }
 
@@ -611,7 +463,7 @@ static void Meeting_Invite(FieldSystem *fieldSystem, Meeting *m) {
 static void Meeting_Start(const Meeting *m) {
     u8 players[MP_CLIENT_PLAYERS] = { sMe, m->peer };
     int count = 2;
-    if (m->activity == ACT_MULTI) {
+    if (m->activity == MP_MULTI) {
         /* Seats 0 and 2 against 1 and 3: the partner is the third player. */
         count = 0;
         for (int i = 0; i < MP_CLIENT_PLAYERS; i++) {
@@ -627,9 +479,9 @@ static void Meeting_Start(const Meeting *m) {
 
 static u32 BattleTypeOf(int activity) {
     switch (activity) {
-    case ACT_DOUBLE:
+    case MP_DOUBLE:
         return BATTLE_TYPE_TRAINER | BATTLE_TYPE_LINK | BATTLE_TYPE_DOUBLES;
-    case ACT_MULTI:
+    case MP_MULTI:
         return BATTLE_TYPE_TRAINER | BATTLE_TYPE_LINK | BATTLE_TYPE_DOUBLES | BATTLE_TYPE_MULTI;
     default:
         return BATTLE_TYPE_TRAINER | BATTLE_TYPE_LINK;
@@ -644,31 +496,31 @@ static BOOL Task_Meeting(TaskManager *taskManager) {
     int choice;
 
     if (m->step < M_LINK && m->step != M_WAIT && !Online(m->peer)) {
-        CloseMenu();
+        Dialog_CloseMenu();
         inv->waiting = FALSE;
-        Say(fieldSystem, "%s is no longer online.", Name(m->peer));
+        Dialog_Say(fieldSystem, "%s is no longer online.", Name(m->peer));
         m->step = M_NOTE;
     }
     switch (m->step) {
     case M_GREET:
-        Say(fieldSystem, "What do you want to do\nwith %s?", Name(m->peer));
+        Dialog_Say(fieldSystem, "What do you want to do\nwith %s?", Name(m->peer));
         m->step = M_GREET_WAIT;
         break;
     case M_GREET_WAIT:
-        if (Printed()) {
+        if (Dialog_Printed()) {
             Meeting_OpenMenu(fieldSystem);
             m->step = M_MENU;
         }
         break;
     case M_MENU:
-        choice = MenuChoice();
+        choice = Dialog_MenuChoice();
         if (choice == LIST_CANCEL) {
             m->step = M_END;
         } else if (choice != LIST_NOTHING_CHOSEN) {
             const char *obstacle = Obstacle(fieldSystem, choice);
             m->activity = choice;
             if (obstacle != NULL) {
-                Say(fieldSystem, "%s", obstacle);
+                Dialog_Say(fieldSystem, "%s", obstacle);
                 m->step = M_NOTE;
             } else {
                 Meeting_Invite(fieldSystem, m);
@@ -678,7 +530,7 @@ static BOOL Task_Meeting(TaskManager *taskManager) {
         break;
     case M_WAIT:
         /* Two players asked each other: the one with the smaller id leads. */
-        if (sInvitation[m->peer].waiting && m->peer < sMe && m->activity != ACT_MULTI) {
+        if (sInvitation[m->peer].waiting && m->peer < sMe && m->activity != MP_MULTI) {
             CancelAsking(0);
             if (inv->activity == m->activity) {
                 SendAnswer(m->peer, inv->session, 1);
@@ -693,12 +545,12 @@ static BOOL Task_Meeting(TaskManager *taskManager) {
                 id++;
             }
             CancelAsking(sAsking.no);
-            Say(fieldSystem, Online(id) ? "%s can't come now." : "%s is no longer online.", Name(id));
+            Dialog_Say(fieldSystem, Online(id) ? "%s can't come now." : "%s is no longer online.", Name(id));
             m->step = M_NOTE;
         } else if (sAsking.yes == sAsking.asked) {
             Meeting_Start(m);
             m->step = M_LINK;
-        } else if (Pressed(PAD_BUTTON_B)) {
+        } else if (Dialog_Pressed(PAD_BUTTON_B)) {
             CancelAsking(0);
             m->step = M_END;
         }
@@ -706,45 +558,47 @@ static BOOL Task_Meeting(TaskManager *taskManager) {
 
     case M_INVITED:
         m->activity = inv->activity;
-        if (m->activity == ACT_MULTI && inv->extraSize == 1 && inv->extra[0] < MP_CLIENT_PLAYERS) {
+        if (m->activity == MP_MULTI && inv->extraSize == 1 && inv->extra[0] < MP_CLIENT_PLAYERS) {
             int partner = inv->extra[0], foe = 0;
             if (partner != sMe) {
                 while (foe == sMe || foe == partner || foe == m->peer) {
                     foe++;
                 }
-                Say(fieldSystem, "%s: 2-on-2 battle? You and\n%s against us!", Name(m->peer), Name(foe));
+                Dialog_Say(fieldSystem, "%s: 2-on-2 battle? You and\n%s against us!", Name(m->peer), Name(foe));
             } else {
-                Say(fieldSystem, "%s wants to battle 2 on 2\nwith you as partner. OK?", Name(m->peer));
+                Dialog_Say(fieldSystem, "%s wants to battle 2 on 2\nwith you as partner. OK?", Name(m->peer));
             }
+        } else if (m->activity == MP_COOP) {
+            Dialog_Say(fieldSystem, "%s is about to fight a trainer.\nFight together?", Name(m->peer));
         } else {
-            Say(fieldSystem, "%s wants to %s.\nIs that OK?", Name(m->peer), sWants[m->activity]);
+            Dialog_Say(fieldSystem, "%s wants to %s.\nIs that OK?", Name(m->peer), sWants[m->activity]);
         }
         m->step = M_INVITED_WAIT;
         break;
     case M_INVITED_WAIT:
-        if (Printed()) {
-            OpenYesNo(fieldSystem);
+        if (Dialog_Printed()) {
+            Dialog_OpenYesNo(fieldSystem);
             m->step = M_YESNO;
         }
         break;
     case M_YESNO:
         if (!inv->waiting) {
-            CloseMenu();
-            Say(fieldSystem, "%s no longer needs you.", Name(m->peer));
+            Dialog_CloseMenu();
+            Dialog_Say(fieldSystem, "%s no longer needs you.", Name(m->peer));
             m->step = M_NOTE;
             break;
         }
-        choice = MenuChoice();
+        choice = Dialog_MenuChoice();
         if (choice == 1) {
             const char *obstacle = Obstacle(fieldSystem, m->activity);
             SendAnswer(m->peer, inv->session, obstacle == NULL);
             if (obstacle != NULL) {
                 inv->waiting = FALSE;
-                Say(fieldSystem, "%s", obstacle);
+                Dialog_Say(fieldSystem, "%s", obstacle);
                 m->step = M_NOTE;
             } else {
-                if (m->activity == ACT_MULTI) {
-                    Say(fieldSystem, "Waiting for the other players...\nPress B to cancel.");
+                if (m->activity == MP_MULTI) {
+                    Dialog_Say(fieldSystem, "Waiting for the other players...\nPress B to cancel.");
                 }
                 m->step = M_WAIT_START;
             }
@@ -759,9 +613,9 @@ static BOOL Task_Meeting(TaskManager *taskManager) {
             inv->waiting = FALSE;
             m->step = M_LINK;
         } else if (!inv->waiting) {
-            Say(fieldSystem, "%s no longer needs you.", Name(m->peer));
+            Dialog_Say(fieldSystem, "%s no longer needs you.", Name(m->peer));
             m->step = M_NOTE;
-        } else if (Pressed(PAD_BUTTON_B)) {
+        } else if (Dialog_Pressed(PAD_BUTTON_B)) {
             SendAnswer(m->peer, inv->session, 0);
             inv->waiting = FALSE;
             m->step = M_END;
@@ -769,17 +623,20 @@ static BOOL Task_Meeting(TaskManager *taskManager) {
         break;
 
     case M_LINK:
-        Say(fieldSystem, "Connecting... Please wait.");
+        Dialog_Say(fieldSystem, "Connecting... Please wait.");
         CallTask_Link(taskManager, &m->linked);
         m->step = M_PLAY;
         break;
     case M_PLAY:
-        CloseBox(fieldSystem);
+        Dialog_Close(fieldSystem);
         if (!m->linked) {
             m->step = M_UNLINK;
-        } else if (sSession.activity == ACT_TRADE) {
+        } else if (sSession.activity == MP_TRADE) {
             CallTask_WirelessTrade(taskManager);
             m->step = M_RESTORE;
+        } else if (sSession.activity == MP_COOP) {
+            mp_coop_join(taskManager);
+            m->step = M_END;
         } else {
             CommState_SetErrorWatch(FALSE, FALSE);   /* see pc_mp_link_lost */
             MapObjectManager_PauseAllMovement(fieldSystem->mapObjectManager);
@@ -802,7 +659,7 @@ static BOOL Task_Meeting(TaskManager *taskManager) {
         break;
     case M_AFTER:
         if (!m->linked || sSession.lost) {
-            Say(fieldSystem, "The connection was lost.");
+            Dialog_Say(fieldSystem, "The connection was lost.");
             m->step = M_NOTE;
         } else {
             m->step = M_END;
@@ -810,12 +667,12 @@ static BOOL Task_Meeting(TaskManager *taskManager) {
         break;
 
     case M_NOTE:
-        if (Printed() && Pressed(PAD_BUTTON_A | PAD_BUTTON_B)) {
+        if (Dialog_Printed() && Dialog_Pressed(PAD_BUTTON_A | PAD_BUTTON_B)) {
             m->step = M_END;
         }
         break;
     case M_END:
-        CloseBox(fieldSystem);
+        Dialog_Close(fieldSystem);
         sBusy = FALSE;
         Heap_Free(m);
         return TRUE;
@@ -830,6 +687,54 @@ static void StartMeeting(FieldSystem *fieldSystem, int peer, int step) {
     m->step = step;
     sBusy = TRUE;
     FieldSystem_CreateTask(fieldSystem, Task_Meeting, m);
+}
+
+/* ------------------------------------------------------------ for mp_coop.c */
+
+int mp_link_me(void) {
+    return sMe;
+}
+
+u8 mp_link_online(void) {
+    return OnlineMask();
+}
+
+const char *mp_link_name(int player) {
+    return Name(player);
+}
+
+void mp_link_ask(u8 players, MpActivity activity, const void *extra, int size) {
+    Ask(players, activity, extra, size);
+}
+
+u8 mp_link_answers(BOOL *open) {
+    *open = (sAsking.asked & OnlineMask() & ~sAsking.yes & ~sAsking.no) != 0;
+    return sAsking.yes & OnlineMask();
+}
+
+void mp_link_cancel(void) {
+    CancelAsking(0);
+}
+
+void mp_link_start(const u8 *players, int count, const void *extra, int size) {
+    StartAsLeader(players, count, extra, size);
+}
+
+int mp_link_aid(void) {
+    return sSession.me;
+}
+
+const void *mp_link_extra(int *size) {
+    *size = sSession.extraSize;
+    return sSession.extra;
+}
+
+void mp_link_connect(TaskManager *taskManager, BOOL *ok) {
+    CallTask_Link(taskManager, ok);
+}
+
+void mp_link_disconnect(TaskManager *taskManager) {
+    TaskManager_Call(taskManager, Task_Unlink, NULL);
 }
 
 /* ------------------------------------------------------------- each frame */
@@ -883,8 +788,8 @@ void pc_mp_link_update(FieldSystem *fieldSystem) {
     }
 
     if (fieldSystem->taskman == NULL) {
-        sBusy = sBoxOpen = FALSE;         /* also after a soft reset */
-        sMenu = NULL;
+        sBusy = FALSE;                    /* also after a soft reset */
+        Dialog_Forget();
         sAsking.active = FALSE;
         Session_End();
     }
@@ -906,7 +811,7 @@ void pc_mp_link_update(FieldSystem *fieldSystem) {
             Announce(i);
         }
     }
-    if (free && Pressed(PAD_BUTTON_A)) {
+    if (free && Dialog_Pressed(PAD_BUTTON_A)) {
         int id = pc_mp_field_facing(fieldSystem);
         if (id >= 0 && Online(id)) {
             StartMeeting(fieldSystem, id, M_GREET);

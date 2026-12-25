@@ -24,6 +24,10 @@
 #include "sound_playback.h"
 #include "battle_recording.h"
 
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_coop.h"
+#endif
+
 static u8 BattleSystem_ReadRecordByte(u8 *buffer, u8 *index, u16 *size);
 static void BattleSystem_AdjustMessageForSide(BattleSystem *battleSystem, BattleMessage *msg);
 static void BattleSystem_BufferMessage(BattleSystem *battleSystem, BattleMessage *msg);
@@ -1364,6 +1368,13 @@ u8 BattleSystem_PrintTrainerMessage(BattleSystem *battleSystem, int trainerId, i
     Window *window = BattleSystem_GetWindow(battleSystem, 0);
     int index;
 
+#ifdef PLATFORM_PC
+    if (pc_mp_coop_battle()) {
+        pc_mp_coop_trainer_message(trainerId, battlerId, msgType == 0x64, battleSystem->msgBuffer);
+        FillWindowPixelBuffer(window, 0xFF);
+        return AddTextPrinterParameterized(window, 1, battleSystem->msgBuffer, 0, 0, delay, BattleSystem_TextPrinterCallback);
+    }
+#endif
     if (battleSystem->battleType & BATTLE_TYPE_FRONTIER) {
         if (trainerId == 0x2710 || battleSystem->battleType & BATTLE_TYPE_13) {
             String *msg;

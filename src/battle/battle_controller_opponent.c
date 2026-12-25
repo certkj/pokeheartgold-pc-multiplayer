@@ -56,6 +56,10 @@
 #include "text.h"
 #include "char_tiles.h"
 
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_coop.h"
+#endif
+
 enum {
     ENCOUNTER_STATE_INIT,
     ENCOUNTER_STATE_DELAY,
@@ -1396,11 +1400,18 @@ static void BattleControllerOpponent_PokemonEncounter(BattleSystem *battleSystem
 }
 
 static void BattleControllerOpponent_PokemonSlideIn(BattleSystem *battleSystem, OpponentData *opponentData) {
+#ifdef PLATFORM_PC
+    // The server does it when it sends the command; both players need to know.
+    BattleSystem_FlagMonBattled(battleSystem, opponentData->battlerId, ((BattleControllerPacketPokemonSendOut *)OPPONENT_COMMAND(opponentData))->selectedMonIndex);
+#endif
     OpponentData_PokemonSlideIn(battleSystem, opponentData, OPPONENT_COMMAND(opponentData));
     OpponentData_ClearCommand(opponentData);
 }
 
 static void BattleControllerOpponent_PokemonSendOut(BattleSystem *battleSystem, OpponentData *opponentData) {
+#ifdef PLATFORM_PC
+    BattleSystem_FlagMonBattled(battleSystem, opponentData->battlerId, ((BattleControllerPacketPokemonSendOut *)OPPONENT_COMMAND(opponentData))->selectedMonIndex);
+#endif
     OpponentData_PokemonSendOut(battleSystem, opponentData, OPPONENT_COMMAND(opponentData));
     OpponentData_ClearCommand(opponentData);
 }
@@ -2144,6 +2155,11 @@ static void OpponentData_TrainerEncounter(BattleSystem *battleSystem, OpponentDa
     } else {
         position = opponentData->battlerType & BATTLER_TYPE_IS_ENEMY;
     }
+#ifdef PLATFORM_PC
+    if (pc_mp_coop_one_trainer() && (opponentData->battlerType & BATTLER_TYPE_IS_ENEMY)) {
+        position = BATTLER_TYPE_SOLO_ENEMY; // in the middle
+    }
+#endif
     packet->trainerClass = BattleControllerOpponent_GetVersionTrainerClass(battleSystem, opponentData->battlerId, packet->trainerClass);
     battleType = BattleSystem_GetBattleType(battleSystem);
     isLink = FALSE;
@@ -3803,6 +3819,11 @@ static void Task_TrainerEncounter(SysTask *task, void *data) {
                 }
             }
             ManagedSprite_GetPositionXY(work->terrain->sprite, &x1, &y1);
+#ifdef PLATFORM_PC
+            if (pc_mp_coop_one_trainer()) {
+                ManagedSprite_SetPositionXY(work->managedSprite, x1, y2);
+            } else
+#endif
             if (work->battlerType == BATTLER_TYPE_SOLO_ENEMY || (work->battlerType == BATTLER_TYPE_ENEMY_SIDE_SLOT_1 && (battleType == (BATTLE_TYPE_TRAINER | BATTLE_TYPE_DOUBLES) || battleType == (BATTLE_TYPE_TRAINER | BATTLE_TYPE_DOUBLES | BATTLE_TYPE_FRONTIER) || battleType == (BATTLE_TYPE_TRAINER | BATTLE_TYPE_DOUBLES | BATTLE_TYPE_LINK)))) {
                 ManagedSprite_SetPositionXY(work->managedSprite, x1, y2);
             } else if (work->battlerType == BATTLER_TYPE_ENEMY_SIDE_SLOT_1) {
@@ -3939,6 +3960,11 @@ static void Task_ThrowPokeball(SysTask *task, void *data) {
             if (x >= 160 && BallThrow_GetMode(work->opponentData->ballData) != 0) {
                 BallThrow_SetDrawFlag(work->opponentData->ballData, TRUE);
                 BallThrow_SetMode(work->opponentData->ballData, 0);
+#ifdef PLATFORM_PC
+                if (pc_mp_coop_one_trainer()) {
+                    battleType = BATTLE_TYPE_TRAINER | BATTLE_TYPE_DOUBLES;
+                }
+#endif
                 if ((battleType & BATTLE_TYPE_DOUBLES) && !(battleType & BATTLE_TYPE_MULTI)) {
                     OpponentData *partner = BattleSystem_GetOpponentData(work->battleSystem, BattleSystem_GetBattlerIdPartner(work->battleSystem, work->battlerId));
                     BallThrow_SetDrawFlag(partner->ballData, TRUE);
@@ -6599,6 +6625,11 @@ static void BattleControllerOpponent_GetEncounterMessage(BattleSystem *battleSys
         enemy1 = BattleSystem_GetBattlerFromBattlerType(battleSystem, BATTLER_TYPE_SOLO_ENEMY);
         enemy2 = enemy1;
     }
+#ifdef PLATFORM_PC
+    if (pc_mp_coop_one_trainer()) {
+        battleType = BATTLE_TYPE_TRAINER;
+    }
+#endif
     if (battleType & BATTLE_TYPE_LINK) {
         if (battleType & BATTLE_TYPE_FRONTIER) {
             msg->id = msg_0197_00992;
@@ -6645,6 +6676,11 @@ static void BattleControllerOpponent_GetFirstSendOutMessage(BattleSystem *battle
             battler = opponentData->battlerId;
             partner = battler;
         }
+#ifdef PLATFORM_PC
+        if (pc_mp_coop_one_trainer()) {
+            battleType = BATTLE_TYPE_TRAINER | BATTLE_TYPE_DOUBLES;
+        }
+#endif
         if (battleType & BATTLE_TYPE_LINK) {
             if (battleType & BATTLE_TYPE_FRONTIER) {
                 msg->id = msg_0197_00991;

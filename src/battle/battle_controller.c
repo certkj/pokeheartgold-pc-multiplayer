@@ -20,6 +20,12 @@
 #include "party.h"
 #include "pokemon.h"
 
+#ifdef PLATFORM_PC
+#include "msgdata/msg/msg_0197.h"
+#include "constants/message_tags.h"
+#include "platform_pc/mp/mp_coop.h"
+#endif
+
 static void BattleController_InitBallGaugePacket(BattleSystem *battleSystem, BattleContext *ctx, BattleControllerPacketBallGauge *packet, int command, int battlerId);
 
 void BattleController_SendData(BattleSystem *battleSystem, enum BattleControllerPacketKind direction, int battlerId, const u8 *data, u8 size) {
@@ -289,6 +295,12 @@ void BattleController_EmitDeletePokemon(BattleSystem *battleSystem, int battlerI
 }
 
 void BattleController_EmitTrainerEncounter(BattleSystem *battleSystem, int battlerId) {
+#ifdef PLATFORM_PC
+    // One trainer against two players stands there once.
+    if (pc_mp_coop_one_trainer() && BattleSystem_GetBattlerType(battleSystem, battlerId) == BATTLER_TYPE_ENEMY_SIDE_SLOT_2) {
+        return;
+    }
+#endif
     BattleControllerPacketTrainerEncounter packet;
 
     packet.command = OPPONENT_COMMAND_TRAINER_ENCOUNTER;
@@ -298,6 +310,12 @@ void BattleController_EmitTrainerEncounter(BattleSystem *battleSystem, int battl
 }
 
 void BattleController_EmitThrowPokeball(BattleSystem *battleSystem, int battlerId, u32 throwType) {
+#ifdef PLATFORM_PC
+    // One trainer against two players stands there once.
+    if (pc_mp_coop_one_trainer() && BattleSystem_GetBattlerType(battleSystem, battlerId) == BATTLER_TYPE_ENEMY_SIDE_SLOT_2) {
+        return;
+    }
+#endif
     BattleControllerPacketThrowPokeball packet;
 
     packet.command = OPPONENT_COMMAND_THROW_POKEBALL;
@@ -307,11 +325,23 @@ void BattleController_EmitThrowPokeball(BattleSystem *battleSystem, int battlerI
 }
 
 void BattleController_EmitTrainerSlideOut(BattleSystem *battleSystem, int battlerId) {
+#ifdef PLATFORM_PC
+    // One trainer against two players stands there once.
+    if (pc_mp_coop_one_trainer() && BattleSystem_GetBattlerType(battleSystem, battlerId) == BATTLER_TYPE_ENEMY_SIDE_SLOT_2) {
+        return;
+    }
+#endif
     u32 command = OPPONENT_COMMAND_TRAINER_SLIDE_OUT;
     BattleController_EmitPacket(battleSystem, BATTLE_PACKET_COMMAND, battlerId, &command, sizeof(command));
 }
 
 void BattleController_EmitTrainerSlideIn(BattleSystem *battleSystem, int battlerId, u32 index) {
+#ifdef PLATFORM_PC
+    // One trainer against two players stands there once.
+    if (pc_mp_coop_one_trainer() && BattleSystem_GetBattlerType(battleSystem, battlerId) == BATTLER_TYPE_ENEMY_SIDE_SLOT_2) {
+        return;
+    }
+#endif
     BattleControllerPacketTrainerSlideIn packet;
 
     packet.command = OPPONENT_COMMAND_TRAINER_SLIDE_IN;
@@ -665,6 +695,12 @@ void BattleController_EmitPrintAttackMessage(BattleSystem *battleSystem, BattleC
 }
 
 void BattleController_EmitPrintMessage(BattleSystem *battleSystem, BattleContext *ctx, BattleMessage *msg) {
+#ifdef PLATFORM_PC
+    if (pc_mp_coop_one_trainer() && msg->id == msg_0197_00953) {
+        msg->id = msg_0197_00839; // Player defeated {0} {1}!
+        msg->tag = TAG_TRCLASS_TRNAME;
+    }
+#endif
     msg->command = OPPONENT_COMMAND_PRINT_MESSAGE;
     BattleController_EmitPacket(battleSystem, BATTLE_PACKET_COMMAND, ctx->battlerIdAttacker, msg, sizeof(BattleMessage));
 }
@@ -792,6 +828,12 @@ void BattleController_EmitHealthbarStatus(BattleSystem *battleSystem, int battle
 }
 
 void BattleController_EmitPrintTrainerMessage(BattleSystem *battleSystem, int battlerId, int msg) {
+#ifdef PLATFORM_PC
+    // One trainer against two players stands there once.
+    if (pc_mp_coop_one_trainer() && BattleSystem_GetBattlerType(battleSystem, battlerId) == BATTLER_TYPE_ENEMY_SIDE_SLOT_2) {
+        return;
+    }
+#endif
     BattleControllerPacketTrainerMessage packet;
     packet.command = OPPONENT_COMMAND_PRINT_TRAINER_MESSAGE;
     packet.msg = msg;
