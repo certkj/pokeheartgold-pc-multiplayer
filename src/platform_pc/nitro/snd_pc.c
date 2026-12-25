@@ -41,8 +41,10 @@
 
 /* --------------------------------------------------------------- data */
 
-/* volume 0..127 -> 1/10 dB (SNDi_DecibelSquareTable) */
-const s16 gPcSndDecibelSquareTable[128] = {
+/* volume 0..127 -> 1/10 dB (SNDi_DecibelSquareTable). The game also asks for
+ * 128 (when a save is loaded, near places with a sound of their own): full volume, like
+ * the zeros that follow the table on the DS. */
+const s16 gPcSndDecibelSquareTable[256] = {
     -32768, -722, -721, -651, -601, -562, -530, -503, -480, -460, -442, -425, -410, -396, -383, -371,
     -360, -349, -339, -330, -321, -313, -305, -297, -289, -282, -276, -269, -263, -257, -251, -245,
     -239, -234, -229, -224, -219, -214, -210, -205, -201, -196, -192, -188, -184, -180, -176, -173,

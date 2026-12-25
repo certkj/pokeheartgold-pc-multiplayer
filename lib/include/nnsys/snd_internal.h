@@ -71,7 +71,7 @@ void SND_SetTrackAllocatableChannel(s32 playerNo, u32 trackBitMask, u32 chBitMas
 // The DS symbol is an alias label at the end of the SDK's decibel square table
 // that the data converter cannot place; on PC it names that table directly
 // (src/platform_pc/nitro/snd_pc.c).
-extern const s16 gPcSndDecibelSquareTable[128];
+extern const s16 gPcSndDecibelSquareTable[256];
 #define _0210D750 gPcSndDecibelSquareTable
 #else
 extern const s16 _0210D750[]; // volume (0-127) -> decibel
