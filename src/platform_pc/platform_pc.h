@@ -157,6 +157,8 @@ bool     pc_input_init(void);
 void     pc_input_shutdown(void);
 /* Processes pending SDL events. Returns false when the user asked to quit. */
 bool     pc_input_poll(void);
+const char *pc_input_pad_name(void);  /* first gamepad connected, or NULL */
+void     pc_input_ignore_pads(void);  /* until every button is let go  */
 uint16_t pc_input_buttons(void);      /* active-high PAD mask           */
 PcTouch  pc_input_touch(void);
 void     pc_input_set_test_touch(bool touching, uint16_t x, uint16_t y);   /* test hooks */

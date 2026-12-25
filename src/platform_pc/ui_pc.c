@@ -143,10 +143,13 @@ static const Control k_controls[2][12] = {
     { { "Speed up", true, PC_HOTKEY_FAST_FORWARD }, { "Stay fast", true, PC_HOTKEY_FAST_FORWARD_TOGGLE },
       { "Mute", true, PC_HOTKEY_MUTE }, { "Online", true, PC_HOTKEY_MULTIPLAYER }, { "Filter", true, PC_HOTKEY_FILTER },
       { "Screens", true, PC_HOTKEY_SWAP_SCREENS }, { "Full", true, PC_HOTKEY_FULLSCREEN },
-      { "Picture", true, PC_HOTKEY_SCREENSHOT }, { "Quit", true, PC_HOTKEY_QUIT } },
+      { "Picture", true, PC_HOTKEY_SCREENSHOT } },
 };
-static const int k_control_count[2] = { 12, 9 };
-static const UiRect k_columns[2] = { { 8, 38, 116, 12 * 12 }, { 128, 38, 122, 9 * 12 } };
+static const int k_control_count[2] = { 12, 8 };
+static const UiRect k_columns[2] = { { 8, 42, 116, 12 * 12 }, { 128, 42, 122, 8 * 12 } };
+static const UiRect k_pages[2] = { { 8, 23, 116, 15 }, { 128, 23, 122, 15 } };
+static const char *const k_page_names[2] = { "Keyboard", "Controller" };
+static int s_page;   /* 1: the buttons of a gamepad */
 static const UiRect k_reset = { 132, 168, 112, 18 };
 static const Control *s_waiting;   /* the next key pressed is for this one */
 static bool s_refused;
@@ -155,7 +158,10 @@ static void click_controls(int x, int y) {
     const Control *was = s_waiting;
     s_waiting = NULL;
     s_refused = false;
-    for (int c = 0; c < 2; c++) {
+    for (int i = 0; i < 2; i++) {
+        if (ui_inside(&k_pages[i], x, y)) s_page = i;
+    }
+    for (int c = 0; c < (s_page == 0 ? 2 : 1); c++) {
         if (ui_inside(&k_columns[c], x, y)) {
             const Control *k = &k_controls[c][(y - k_columns[c].y) / 12];
             s_waiting = k != was ? k : NULL;
@@ -174,6 +180,11 @@ static bool control_event(const SDL_Event *ev) {
         if (ev->key.repeat) {
             return true;
         }
+        if (s_page == 1) {   /* Esc: changed their mind; other keys play on */
+            if (ev->key.keysym.sym != SDLK_ESCAPE) return false;
+            s_waiting = NULL;
+            return true;
+        }
         if (ev->key.keysym.sym != SDLK_ESCAPE && !pc_config_bind_key(s_waiting->hotkey, s_waiting->index, ev->key.keysym.sym)) {
             s_refused = true;
             return true;
@@ -190,26 +201,49 @@ static bool control_event(const SDL_Event *ev) {
     default:
         break;
     }
-    if (pad < 0 || s_waiting->hotkey) {   /* shortcuts are for the keyboard */
+    if (pad < 0 || s_page != 1) {
         return false;
     }
     pc_config_bind_pad(s_waiting->index, pad);
+    pc_input_ignore_pads();   /* this press is not for the game */
     s_waiting = NULL;
     return true;
+}
+
+static const char *pad_button_name(int button) {
+    static const char *const names[] = { "A", "B", "X", "Y", "Back", "Guide", "Start", "L3", "R3", "LB", "RB",
+                                         "Up", "Down", "Left", "Right" };
+    return button == PC_PAD_TRIGGER_LEFT ? "LT" : button == PC_PAD_TRIGGER_RIGHT ? "RT"
+         : button >= 0 && button < (int)SDL_arraysize(names) ? names[button] : button >= 0 ? "Extra" : "-";
 }
 
 static void draw_controls(uint32_t *fb) {
     const PcConfig *cfg = pc_config();
     char name[8];
-    ui_print(fb, 12, 27, "Buttons", 99, UI_TITLE);
-    ui_print(fb, 132, 27, "Shortcuts", 99, UI_TITLE);
-    for (int c = 0; c < 2; c++) {
+    for (int i = 0; i < 2; i++) ui_button(fb, &k_pages[i], k_page_names[i], s_page == i);
+    if (s_page == 1) {
+        const char *pad = pc_input_pad_name();
+        if (pad != NULL) {
+            ui_print(fb, 132, 46, "Connected:", 99, UI_DIM);
+            for (int i = 0; i < 3 && i * 14 < (int)strlen(pad); i++) ui_print(fb, 132, 58 + i * 10, pad + i * 14, 14, UI_TEXT);
+        } else {
+            ui_print(fb, 132, 46, "No controller", 99, UI_TITLE);
+            ui_print(fb, 132, 58, "found. Plug it", 99, UI_DIM);
+            ui_print(fb, 132, 68, "in and it will", 99, UI_DIM);
+            ui_print(fb, 132, 78, "show up here.", 99, UI_DIM);
+        }
+        ui_print(fb, 132, 106, "The left stick", 99, UI_DIM);
+        ui_print(fb, 132, 116, "also moves you.", 99, UI_DIM);
+    }
+    for (int c = 0; c < (s_page == 0 ? 2 : 1); c++) {
         for (int i = 0; i < k_control_count[c]; i++) {
             const Control *k = &k_controls[c][i];
-            int y = 40 + i * 12;
+            int y = 44 + i * 12;
             if (k == s_waiting) {
                 ui_fill(fb, k_columns[c].x, y - 2, k_columns[c].w, 12, UI_FIELD);
                 snprintf(name, sizeof name, "?");
+            } else if (s_page == 1) {
+                snprintf(name, sizeof name, "%s", pad_button_name(cfg->pad[k->index][0]));
             } else {
                 key_name(k->hotkey ? cfg->hotkeys[k->index][0] : cfg->keys[k->index][0], name, sizeof name);
             }
@@ -218,7 +252,7 @@ static void draw_controls(uint32_t *fb) {
         }
     }
     if (s_waiting != NULL) {
-        ui_print(fb, 132, 154, s_refused ? "Another key" : "Press a key", 99, UI_TITLE);
+        ui_print(fb, 132, 154, s_refused ? "Another key" : s_page == 1 ? "Press a button" : "Press a key", 99, UI_TITLE);
     } else {
         ui_print(fb, 132, 154, "Click to edit", 99, UI_DIM);
     }

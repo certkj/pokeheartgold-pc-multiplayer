@@ -22,6 +22,10 @@
 #include "type_icon_resources.h"
 #include "ui_util.h"
 
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_coop.h"
+#endif
+
 static void BattleInput_FreeDefaultResources(BattleInput *battleInput);
 static void BattleInput_FreeBallGaugeResources(BattleInput *battleInput);
 static void Task_AnimateBallGauge(SysTask *task, void *data);
@@ -4606,6 +4610,11 @@ static void BattleInput_DeleteBugContestGraphics(BattleInput *battleInput) {
 }
 
 static BOOL BattleSystem_IsInFrontier(BattleSystem *battleSystem) {
+#ifdef PLATFORM_PC
+    if (pc_mp_coop_battle()) {
+        return FALSE; // a real trainer, fought with a friend
+    }
+#endif
     int battleType = BattleSystem_GetBattleType(battleSystem);
     return (battleType & BATTLE_TYPE_FRONTIER) && !(battleType & BATTLE_TYPE_13);
 }

@@ -10,7 +10,7 @@
  *   D-pad  arrows      A  X       B  Z       X  S       Y  A
  *   L      Q           R  W       Start Enter  Select Right Shift / Backspace
  *   Tab fast-forward (held), F8 fast-forward on/off, M mute, F12 screenshot,
- *   F6 Online tab, F7 picture filter, F9 swap screen layout, F10 close/open lid, F11 fullscreen, Esc quit.
+ *   F6 Online tab, F7 picture filter, F9 swap screen layout, F10 close/open lid, F11 fullscreen, close the window to quit.
  * Gamepads use the Nintendo *positional* layout (east = A, south = B).
  */
 #include "platform_pc.h"
@@ -40,6 +40,7 @@ static bool     s_mouse_down;
 static bool     s_lid_closed;
 static bool     s_ff_held, s_ff_toggled;
 static SDL_GameController *s_pads[MAX_PADS];
+static bool s_ignore_pads;
 
 static uint16_t key_to_buttons(SDL_Keycode k) {
     const PcConfig *cfg = pc_config();
@@ -90,11 +91,33 @@ static void close_pad(SDL_JoystickID id) {
     }
 }
 
+/* Test hook: PHG_TEST_PAD=FRAME:BUTTON,... a virtual gamepad whose buttons
+ * (SDL numbers) are pressed for 6 frames from these frames. */
+static void test_pad(void) {
+    static const char *s_script;
+    static SDL_Joystick *s_joy;
+    static long s_frame = -1;
+    if (++s_frame == 0 && (s_script = getenv("PHG_TEST_PAD")) != NULL) {
+        s_joy = SDL_JoystickOpen(SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0));
+    }
+    if (s_joy == NULL) {
+        return;
+    }
+    for (const char *p = s_script; p != NULL; p = strchr(p, ',') != NULL ? strchr(p, ',') + 1 : NULL) {
+        long at;
+        int button;
+        if (sscanf(p, "%ld:%d", &at, &button) == 2 && (s_frame == at || s_frame == at + 6)) {
+            SDL_JoystickSetVirtualButton(s_joy, button, s_frame == at);
+        }
+    }
+}
+
 /* Gamepad state is re-read every frame (handles hot-plug + analog stick). */
 static uint16_t sample_pads(void) {
     const PcConfig *cfg = pc_config();
     const int dead = 16000;
     uint16_t b = 0;
+    bool any = false;
     for (int p = 0; p < MAX_PADS; p++) {
         SDL_GameController *gc = s_pads[p];
         if (gc == NULL) {
@@ -116,6 +139,9 @@ static uint16_t sample_pads(void) {
                 }
             }
         }
+        for (int i = 0; s_ignore_pads && i < SDL_CONTROLLER_BUTTON_MAX; i++) {
+            any |= SDL_GameControllerGetButton(gc, (SDL_GameControllerButton)i) != 0;
+        }
         if (cfg->analogDpad) {
             int lx = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTX);
             int ly = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTY);
@@ -125,7 +151,22 @@ static uint16_t sample_pads(void) {
             if (ly >  dead) b |= PC_PAD_DOWN;
         }
     }
-    return b;
+    s_ignore_pads = s_ignore_pads && (any || b != 0);
+    return s_ignore_pads ? 0 : b;
+}
+
+const char *pc_input_pad_name(void) {
+    for (int p = 0; p < MAX_PADS; p++) {
+        if (s_pads[p] != NULL) {
+            const char *name = SDL_GameControllerName(s_pads[p]);
+            return name != NULL ? name : "Controller";
+        }
+    }
+    return NULL;
+}
+
+void pc_input_ignore_pads(void) {
+    s_ignore_pads = true;
 }
 
 static void update_touch(int wx, int wy) {
@@ -274,6 +315,7 @@ bool pc_input_poll(void) {
             break;
         }
     }
+    test_pad();
     s_pad_buttons = sample_pads();
     return keep_running;
 }

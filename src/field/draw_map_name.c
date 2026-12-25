@@ -140,6 +140,13 @@ FieldDrawMapNameInfo *FieldDrawMapNameInfo_Create(BgConfig *bgConfig) {
 }
 
 void FieldDrawMapNameInfo_Destroy(FieldDrawMapNameInfo *info) {
+#ifdef PLATFORM_PC
+    // Leaving the map while its name is shown: on the DS the task goes on with
+    // what is left in the freed memory.
+    if (info->task != NULL) {
+        SysTask_Destroy(info->task);
+    }
+#endif
     DestroyMsgData(info->mapsecMsgData);
     RemoveWindow(&info->window);
     String_Delete(info->mapNameString);

@@ -1,7 +1,9 @@
 /*
  * mi_nitro_pc.c - portable C replacement for lib/NitroSDK/src/mi/mi_memory.c
  * (ARM assembly). Semantics follow the SDK: sizes are in bytes, 16/32-bit
- * variants copy whole units, Fast variants are 32-bit block copies.
+ * variants work in whole units, Fast variants are 32-bit block copies. Like
+ * the assembly, a size that is not a multiple of the unit is rounded UP: the
+ * battle's HP bars are reset with a size of 1, which clears a word.
  * Sources and destinations may overlap only where the SDK allowed it
  * (memmove covers that).
  */
@@ -11,23 +13,23 @@
 #include <string.h>
 
 void MIi_CpuClear16(u16 data, u16 *destp, u32 size) {
-    for (u32 i = 0; i < size / 2; i++) {
+    for (u32 i = 0; i < (size + 1) / 2; i++) {
         destp[i] = data;
     }
 }
 
 void MIi_CpuCopy16(const u16 *srcp, u16 *destp, u32 size) {
-    memmove(destp, srcp, size & ~1u);
+    memmove(destp, srcp, (size + 1) & ~1u);
 }
 
 void MIi_CpuClear32(u32 data, u32 *destp, u32 size) {
-    for (u32 i = 0; i < size / 4; i++) {
+    for (u32 i = 0; i < (size + 3) / 4; i++) {
         destp[i] = data;
     }
 }
 
 void MIi_CpuCopy32(const u32 *srcp, u32 *destp, u32 size) {
-    memmove(destp, srcp, size & ~3u);
+    memmove(destp, srcp, (size + 3) & ~3u);
 }
 
 void MIi_CpuSend32(const void *srcp, volatile void *destp, u32 size) {

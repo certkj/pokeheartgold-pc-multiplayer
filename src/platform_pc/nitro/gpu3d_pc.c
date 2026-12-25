@@ -70,6 +70,7 @@ static int  s_pos_sp, s_proj_sp;
 static int  s_mtx_mode;
 
 static float s_cr = 31, s_cg = 31, s_cb = 31;     /* current vertex colour */
+static float s_raw_s, s_raw_t;                    /* as given by TEXCOORD */
 static float s_s, s_t;                            /* current texcoord (raw 12.4) */
 static float s_vx, s_vy, s_vz;                    /* last vertex (for XY/XZ/YZ/DIFF) */
 static u32   s_attr_pending, s_attr, s_tex_param, s_pltt;
@@ -457,17 +458,21 @@ static void g3_command(u32 cmd, const u32 *p) {
         if ((s_tex_param >> 30) == 2) {   /* normal-source texture coordinates */
             float s = nx * s_tex.m[0][0] + ny * s_tex.m[1][0] + nz * s_tex.m[2][0];
             float t = nx * s_tex.m[0][1] + ny * s_tex.m[1][1] + nz * s_tex.m[2][1];
-            s_s = s * 16.0f + s_s;
-            s_t = t * 16.0f + s_t;
+            s_s = s + s_raw_s;
+            s_t = t + s_raw_t;
         }
         do_lighting(nx, ny, nz);
         break;
     }
     case 0x22: {  /* TEXCOORD */
+        /* Texture coordinates count sixteenths of a texel, and so do the
+         * constant row (the 1/16 of GBATEK) and the products below. */
         float s = (float)(s16)(p[0] & 0xFFFF), t = (float)(s16)(p[0] >> 16);
+        s_raw_s = s;
+        s_raw_t = t;
         if ((s_tex_param >> 30) == 1) {
-            float s2 = s * s_tex.m[0][0] + t * s_tex.m[1][0] + (s_tex.m[2][0] + s_tex.m[3][0]) / 16.0f;
-            float t2 = s * s_tex.m[0][1] + t * s_tex.m[1][1] + (s_tex.m[2][1] + s_tex.m[3][1]) / 16.0f;
+            float s2 = s * s_tex.m[0][0] + t * s_tex.m[1][0] + s_tex.m[2][0] + s_tex.m[3][0];
+            float t2 = s * s_tex.m[0][1] + t * s_tex.m[1][1] + s_tex.m[2][1] + s_tex.m[3][1];
             s = s2;
             t = t2;
         }

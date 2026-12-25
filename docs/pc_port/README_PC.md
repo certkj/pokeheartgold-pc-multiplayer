@@ -56,7 +56,7 @@ et quelques images restent dans la langue de la ROM.
 Raccourcis : **Tab** avance rapide (maintenue), **F8** avance rapide on/off,
 **M** couper le son, **F12** capture d'écran (dossier `screenshots`), **F9**
 disposition des écrans, **F10** fermer/ouvrir le couvercle (veille), **F11**
-plein écran, **Échap** quitter. Réinitialisation : L+R+Start+Select, comme
+plein écran ; fermez la fenêtre pour quitter. Réinitialisation : L+R+Start+Select, comme
 sur la console.
 
 **Zone de réglages** (en bas à droite, à la souris) : volume, vitesse des
@@ -129,7 +129,7 @@ Arrows = D-pad, X/Z/S/A = A/B/X/Y, Q/W = L/R, Enter = Start, Right Shift or
 Backspace = Select, mouse = touch screen. Gamepads use Nintendo positions
 (east = A, south = B). Hotkeys: Tab fast-forward (hold), F8 fast-forward
 toggle, F6 multiplayer, M mute, F12 screenshot, F9 screen layout, F10 lid (sleep), F11
-fullscreen, Esc quit. Soft reset: L+R+Start+Select.
+fullscreen; close the window to quit. Soft reset: L+R+Start+Select.
 
 ### Settings area
 
@@ -137,9 +137,9 @@ At the bottom right, with the mouse:
 
 - **Settings**: volume, dialogue speed (`Fast` by default; `Original` follows
   TEXT SPEED in the game's options), Exp. All, full screen.
-- **Controls**: every key and gamepad button. Click a line, then press the new key
-  or gamepad button (Esc cancels). A key already in use changes places
-  with the old one. **Reset all** brings the defaults back.
+- **Controls**: two pages, **Keyboard** and **Controller**. Click a line, then press
+  the new key, or the new button on the gamepad (Esc cancels). One already in use
+  changes places with the old one. **Reset all** brings the defaults back.
 - **Online**: name, server, password, who is online.
 
 **Exp. All** (on by default): each Pokemon that fought gets all the Exp. Points,

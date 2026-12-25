@@ -80,7 +80,6 @@ static const char *const s_default_ini =
     "Right = dpright\n"
     "\n"
     "[hotkeys]\n"
-    "Quit = Escape\n"
     "SwapScreens = F9\n"
     "Lid = F10\n"
     "Fullscreen = F11\n"
@@ -235,7 +234,8 @@ static void parse(const char *text) {
         } else if (SDL_strcasecmp(section, "hotkeys") == 0) {
             int h = find_name(s_hotkey_names, PC_HOTKEY_COUNT, key);
             if (h < 0) { pc_warn("config: unknown hotkey '%s'", key); continue; }
-            bind_keys(s_cfg.hotkeys[h], value, key);
+            /* Esc closed the game by default until December 2026. */
+            bind_keys(s_cfg.hotkeys[h], h == PC_HOTKEY_QUIT && SDL_strcasecmp(value, "Escape") == 0 ? "" : value, key);
         } else if (SDL_strcasecmp(section, "options") == 0) {
             if (SDL_strcasecmp(key, "fast_forward_speed") == 0) {
                 s_cfg.fastForwardSpeed = atoi(value);
