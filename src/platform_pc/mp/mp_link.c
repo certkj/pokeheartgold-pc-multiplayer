@@ -766,7 +766,6 @@ static BOOL Task_Meeting(TaskManager *taskManager) {
         if (!m->linked) {
             m->step = M_UNLINK;
         } else if (sSession.activity == ACT_TRADE) {
-            CommState_SetErrorWatch(TRUE, TRUE);
             CallTask_WirelessTrade(taskManager);
             m->step = M_RESTORE;
         } else {

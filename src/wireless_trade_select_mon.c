@@ -73,6 +73,9 @@
 #include "wireless_status_icon.h"
 #include "wireless_trade_select_mon_internal.h"
 #include "yes_no_prompt.h"
+#ifdef PLATFORM_PC
+#include "platform_pc/mp/mp_link.h"
+#endif
 
 // Communication commands
 #define WIRELESS_TRADE_CMD_PARTY_CHUNK 0x16
@@ -373,10 +376,35 @@ static void WirelessTradeSelectMon_PrintPartyNicknames(WirelessTradeSelectMon *w
     WirelessTradeSelectMon_CommitNameBg(work->bgConfig, count, partnerCount);
 }
 
+#ifdef PLATFORM_PC
+// A partner who goes offline while choosing only ends the trade. From the moment the trade is agreed until both games
+// are saved, the game's own error screen restarts it from the last save, so that no Pokemon is lost or doubled.
+static void WirelessTradeSelectMon_CheckOnlinePartner(WirelessTradeSelectMon *work, int state) {
+    BOOL exchanging = work->state == WIRELESS_TRADE_SELECT_STATE_EXCHANGE_DATA;
+    BOOL saving = exchanging && work->args->tradeCount != 0 && work->exchangeState < WIRELESS_TRADE_EXCHANGE_START_SEND_SYNC;
+    BOOL agreed = saving || (work->state == WIRELESS_TRADE_SELECT_STATE_EXIT && work->tradeAccepted);
+    if (state != 1) {
+        return;
+    }
+    CommState_SetErrorWatch(agreed, agreed);
+    if (!agreed && (exchanging || work->state == WIRELESS_TRADE_SELECT_STATE_SELECT) && pc_mp_link_lost()) {
+        if (work->state == WIRELESS_TRADE_SELECT_STATE_EXCHANGE_DATA) {
+            WirelessTradeSelectMon_HideWaitingIcon(work);
+            Sys_ClearSoftResetDisableFlag(2);
+        }
+        work->tradeAccepted = FALSE;
+        work->state = WIRELESS_TRADE_SELECT_STATE_EXIT;
+    }
+}
+#endif
+
 BOOL WirelessTradeSelectMon_Main(OverlayManager *man, int *state) {
     WirelessTradeSelectMon *work = OverlayManager_GetData(man);
     BOOL ret = FALSE;
 
+#ifdef PLATFORM_PC
+    WirelessTradeSelectMon_CheckOnlinePartner(work, *state);
+#endif
     switch (*state) {
     case 0:
         if (IsPaletteFadeFinished()) {
@@ -791,6 +819,11 @@ static void WirelessTradeSelectMon_FreeSprites(WirelessTradeSelectMon *work) {
 static void WirelessTradeSelectMon_FreeIconCharData(WirelessTradeSelectMon *work) {
     int i;
 
+#ifdef PLATFORM_PC
+    if (work->iconCharBuffers[0] == NULL) {
+        return; // the partner left before they were loaded
+    }
+#endif
     i = 0;
     if (Party_GetCount(work->party) > 0) {
         do {

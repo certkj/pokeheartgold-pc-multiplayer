@@ -1385,7 +1385,11 @@ BOOL Battle_LinkMain(OverlayManager *man) {
     case LINK_STATE_FINISH:
         if (PaletteData_GetSelectedBuffersBitmask(work->palette) == 0) {
             done = TRUE;
+#ifdef PLATFORM_PC
+            WaitingIcon_DeleteWithoutRestore(work->waitingIcon); // the window is freed before the icon would restore it
+#else
             WaitingIcon_Delete(work->waitingIcon);
+#endif
             Comm_SetWifiContinuousSendAndMuteVoice(FALSE);
         }
         break;

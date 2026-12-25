@@ -2122,7 +2122,11 @@ static void LinkBattleScreen_ShowWaitingIcon(LinkBattleScreen *screen) {
 
 static void LinkBattleScreen_HideWaitingIcon(LinkBattleScreen *screen) {
     if (screen->waitingIcon != NULL) {
+#ifdef PLATFORM_PC
+        WaitingIcon_DeleteWithoutRestore(screen->waitingIcon); // the window is freed before the icon would restore it
+#else
         WaitingIcon_Delete(screen->waitingIcon);
+#endif
         screen->waitingIcon = NULL;
     }
 }

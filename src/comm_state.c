@@ -1964,6 +1964,9 @@ int Comm_FindFriendSlotByKey(SaveData *saveData, u64 friendKey, int *slot) {
 }
 
 s32 Comm_RegisterLinkedFriends(SaveData *saveData, void *results, enum HeapID heapID) {
+#ifdef PLATFORM_PC
+    return 0; // friend codes belong to a DS and its Wi-Fi service
+#endif
     s32 *slotResults = results;
     s32 hasNewFriend = 0;
     DwcAccData *friendData = FriendRoster_GetDwcFriendData(Save_FriendRoster_Get(saveData), 0);
