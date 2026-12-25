@@ -45,7 +45,8 @@ static const char *const s_default_ini =
     "; Several keys can be bound to one button: separate them with commas.\n"
     "; Key names: as SDL names them (A..Z, 0..9, Up, Down, Left, Right, Return,\n"
     "; Space, Tab, Backspace, Left Shift, Right Shift, Left Ctrl, F1..F12,\n"
-    "; Keypad 0..9...). Delete this file to get the defaults back.\n"
+    "; Keypad 0..9, Comma...). They can also be changed in the game: Controls tab,\n"
+    "; click a line, press the new key. Delete this file to get the defaults back.\n"
     "\n"
     "[keyboard]\n"
     "A = X\n"
@@ -141,6 +142,11 @@ static const char *const s_default_ini =
     "address =\n"
     "password =\n";
 
+/* "," separates bindings: that key is written "Comma". */
+static SDL_Keycode key_from_name(const char *name) {
+    return SDL_strcasecmp(name, "Comma") == 0 ? SDLK_COMMA : SDL_GetKeyFromName(name);
+}
+
 /* ---------------------------------------------------------------- parsing */
 
 static char *trim(char *s) {
@@ -165,7 +171,7 @@ static void bind_keys(int32_t *slots, const char *value, const char *what) {
     for (char *tok = strtok(buf, ","); tok != NULL && n < PC_MAX_BINDINGS; tok = strtok(NULL, ",")) {
         char *name = trim(tok);
         if (*name == '\0') continue;
-        SDL_Keycode k = SDL_GetKeyFromName(name);
+        SDL_Keycode k = key_from_name(name);
         if (k == SDLK_UNKNOWN) {
             pc_warn("config: unknown key '%s' for %s", name, what);
             continue;
@@ -424,4 +430,92 @@ void pc_config_set(const char *section, const char *key, const char *value) {
     }
     free(changed);
     free(text);
+}
+
+/* ---------------------------------------------------------------- controls */
+
+static const char *pad_name(int button) {
+    return button == PC_PAD_TRIGGER_LEFT ? "lefttrigger" : button == PC_PAD_TRIGGER_RIGHT ? "righttrigger"
+         : button >= 0 ? SDL_GameControllerGetStringForButton((SDL_GameControllerButton)button) : NULL;
+}
+
+/* Writes the bindings of one button or shortcut to config.ini. */
+static void save_keys(bool hotkey, int index) {
+    const int32_t *slots = hotkey ? s_cfg.hotkeys[index] : s_cfg.keys[index];
+    char value[256] = "";
+    for (int i = 0; i < PC_MAX_BINDINGS; i++) {
+        if (slots[i] != 0) {
+            if (value[0] != '\0') SDL_strlcat(value, ", ", sizeof value);
+            SDL_strlcat(value, slots[i] == SDLK_COMMA ? "Comma" : SDL_GetKeyName(slots[i]), sizeof value);
+        }
+    }
+    pc_config_set(hotkey ? "hotkeys" : "keyboard", hotkey ? s_hotkey_names[index] : s_button_names[index], value);
+}
+
+static void save_pad(int button) {
+    char value[256] = "";
+    for (int i = 0; i < PC_MAX_BINDINGS; i++) {
+        const char *name = pad_name(s_cfg.pad[button][i]);
+        if (name != NULL) {
+            if (value[0] != '\0') SDL_strlcat(value, ", ", sizeof value);
+            SDL_strlcat(value, name, sizeof value);
+        }
+    }
+    pc_config_set("gamepad", s_button_names[button], value);
+}
+
+bool pc_config_bind_key(bool hotkey, int index, int32_t key) {
+    const char *name = SDL_GetKeyName(key);
+    if (key == 0 || (key != SDLK_COMMA && SDL_GetKeyFromName(name) != key)) {
+        return false;   /* could not be read back from config.ini */
+    }
+    int32_t *slots = hotkey ? s_cfg.hotkeys[index] : s_cfg.keys[index];
+    int32_t old = slots[0];
+    for (int kind = 0; kind < 2; kind++) {
+        for (int i = 0; i < (kind ? (int)PC_HOTKEY_COUNT : PC_BUTTON_COUNT); i++) {
+            int32_t *other = kind ? s_cfg.hotkeys[i] : s_cfg.keys[i];
+            for (int j = 0; other != slots && j < PC_MAX_BINDINGS; j++) {
+                if (other[j] == key) {   /* the two exchange their keys */
+                    other[j] = old;
+                    old = 0;
+                    save_keys(kind != 0, i);
+                    break;
+                }
+            }
+        }
+    }
+    memset(slots, 0, sizeof(int32_t) * PC_MAX_BINDINGS);
+    slots[0] = key;
+    save_keys(hotkey, index);
+    return true;
+}
+
+void pc_config_bind_pad(int button, int pad) {
+    int old = s_cfg.pad[button][0];
+    for (int i = 0; i < PC_BUTTON_COUNT; i++) {
+        for (int j = 0; i != button && j < PC_MAX_BINDINGS; j++) {
+            if (s_cfg.pad[i][j] == pad) {
+                s_cfg.pad[i][j] = old;
+                old = -1;
+                save_pad(i);
+                break;
+            }
+        }
+    }
+    for (int j = 0; j < PC_MAX_BINDINGS; j++) s_cfg.pad[button][j] = j == 0 ? pad : -1;
+    save_pad(button);
+}
+
+void pc_config_reset_controls(void) {
+    PcConfig current = s_cfg;
+    parse(s_default_ini);
+    memcpy(current.keys, s_cfg.keys, sizeof current.keys);
+    memcpy(current.pad, s_cfg.pad, sizeof current.pad);
+    memcpy(current.hotkeys, s_cfg.hotkeys, sizeof current.hotkeys);
+    s_cfg = current;
+    for (int i = 0; i < PC_BUTTON_COUNT; i++) {
+        save_keys(false, i);
+        save_pad(i);
+    }
+    for (int i = 0; i < PC_HOTKEY_COUNT; i++) save_keys(true, i);
 }

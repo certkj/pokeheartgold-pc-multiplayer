@@ -199,6 +199,11 @@ void            pc_config_load(void);
 const PcConfig *pc_config(void);
 /* Changes one setting, now and in config.ini (the rest of the file is kept). */
 void            pc_config_set(const char *section, const char *key, const char *value);
+/* Gives `key` to a button or a PC_HOTKEY_* (what had it gets the old one);
+ * false when the key has no name. Same with a gamepad button. */
+bool            pc_config_bind_key(bool hotkey, int index, int32_t key);
+void            pc_config_bind_pad(int button, int pad);
+void            pc_config_reset_controls(void);
 /* Read by the game's code. */
 int             pc_text_speed(void);
 int             pc_exp_all(void);

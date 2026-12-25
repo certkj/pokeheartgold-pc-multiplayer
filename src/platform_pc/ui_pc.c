@@ -135,35 +135,94 @@ static void key_name(int32_t key, char *out, size_t n) {
     snprintf(out, n, "%.6s", name);
 }
 
+typedef struct { const char *label; bool hotkey; int index; } Control;
+static const Control k_controls[2][12] = {
+    { { "A", false, 0 }, { "B", false, 1 }, { "X", false, 10 }, { "Y", false, 11 }, { "L", false, 9 }, { "R", false, 8 },
+      { "Start", false, 3 }, { "Select", false, 2 }, { "Up", false, 6 }, { "Down", false, 7 }, { "Left", false, 5 },
+      { "Right", false, 4 } },
+    { { "Speed up", true, PC_HOTKEY_FAST_FORWARD }, { "Stay fast", true, PC_HOTKEY_FAST_FORWARD_TOGGLE },
+      { "Mute", true, PC_HOTKEY_MUTE }, { "Online", true, PC_HOTKEY_MULTIPLAYER }, { "Filter", true, PC_HOTKEY_FILTER },
+      { "Screens", true, PC_HOTKEY_SWAP_SCREENS }, { "Full", true, PC_HOTKEY_FULLSCREEN },
+      { "Picture", true, PC_HOTKEY_SCREENSHOT }, { "Quit", true, PC_HOTKEY_QUIT } },
+};
+static const int k_control_count[2] = { 12, 9 };
+static const UiRect k_columns[2] = { { 8, 38, 116, 12 * 12 }, { 128, 38, 122, 9 * 12 } };
+static const UiRect k_reset = { 132, 168, 112, 18 };
+static const Control *s_waiting;   /* the next key pressed is for this one */
+static bool s_refused;
+
+static void click_controls(int x, int y) {
+    const Control *was = s_waiting;
+    s_waiting = NULL;
+    s_refused = false;
+    for (int c = 0; c < 2; c++) {
+        if (ui_inside(&k_columns[c], x, y)) {
+            const Control *k = &k_controls[c][(y - k_columns[c].y) / 12];
+            s_waiting = k != was ? k : NULL;
+        }
+    }
+    if (ui_inside(&k_reset, x, y)) {
+        pc_config_reset_controls();
+    }
+}
+
+/* True when the event was the key waited for. */
+static bool control_event(const SDL_Event *ev) {
+    int pad = -1;
+    switch (ev->type) {
+    case SDL_KEYDOWN:
+        if (ev->key.repeat) {
+            return true;
+        }
+        if (ev->key.keysym.sym != SDLK_ESCAPE && !pc_config_bind_key(s_waiting->hotkey, s_waiting->index, ev->key.keysym.sym)) {
+            s_refused = true;
+            return true;
+        }
+        s_waiting = NULL;
+        return true;
+    case SDL_CONTROLLERBUTTONDOWN:
+        pad = ev->cbutton.button;
+        break;
+    case SDL_CONTROLLERAXISMOTION:
+        if (ev->caxis.value > 16000 && ev->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) pad = PC_PAD_TRIGGER_LEFT;
+        if (ev->caxis.value > 16000 && ev->caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) pad = PC_PAD_TRIGGER_RIGHT;
+        break;
+    default:
+        break;
+    }
+    if (pad < 0 || s_waiting->hotkey) {   /* shortcuts are for the keyboard */
+        return false;
+    }
+    pc_config_bind_pad(s_waiting->index, pad);
+    s_waiting = NULL;
+    return true;
+}
+
 static void draw_controls(uint32_t *fb) {
-    static const struct { const char *label; int button; } keys[] = {
-        { "A", 0 }, { "B", 1 }, { "X", 10 }, { "Y", 11 }, { "L", 9 }, { "R", 8 },
-        { "Start", 3 }, { "Select", 2 }, { "Up", 6 }, { "Down", 7 }, { "Left", 5 }, { "Right", 4 },
-    };
-    static const struct { const char *label; int hotkey; } hot[] = {
-        { "Speed up", PC_HOTKEY_FAST_FORWARD }, { "Stay fast", PC_HOTKEY_FAST_FORWARD_TOGGLE },
-        { "Mute", PC_HOTKEY_MUTE }, { "Online", PC_HOTKEY_MULTIPLAYER }, { "Filter", PC_HOTKEY_FILTER },
-        { "Screens", PC_HOTKEY_SWAP_SCREENS }, { "Full", PC_HOTKEY_FULLSCREEN }, { "Picture", PC_HOTKEY_SCREENSHOT },
-        { "Quit", PC_HOTKEY_QUIT },
-    };
     const PcConfig *cfg = pc_config();
     char name[8];
     ui_print(fb, 12, 27, "Buttons", 99, UI_TITLE);
     ui_print(fb, 132, 27, "Shortcuts", 99, UI_TITLE);
-    for (size_t i = 0; i < SDL_arraysize(keys); i++) {
-        int y = 40 + (int)i * 12;
-        key_name(cfg->keys[keys[i].button][0], name, sizeof name);
-        ui_print(fb, 12, y, keys[i].label, 99, UI_DIM);
-        ui_print(fb, 68, y, name, 99, UI_TEXT);
+    for (int c = 0; c < 2; c++) {
+        for (int i = 0; i < k_control_count[c]; i++) {
+            const Control *k = &k_controls[c][i];
+            int y = 40 + i * 12;
+            if (k == s_waiting) {
+                ui_fill(fb, k_columns[c].x, y - 2, k_columns[c].w, 12, UI_FIELD);
+                snprintf(name, sizeof name, "?");
+            } else {
+                key_name(k->hotkey ? cfg->hotkeys[k->index][0] : cfg->keys[k->index][0], name, sizeof name);
+            }
+            ui_print(fb, k_columns[c].x + 4, y, k->label, 99, UI_DIM);
+            ui_print(fb, c == 0 ? 68 : 208, y, name, c == 0 ? 6 : 5, k == s_waiting ? UI_TITLE : UI_TEXT);
+        }
     }
-    for (size_t i = 0; i < SDL_arraysize(hot); i++) {
-        int y = 40 + (int)i * 12;
-        key_name(cfg->hotkeys[hot[i].hotkey][0], name, sizeof name);
-        ui_print(fb, 132, y, hot[i].label, 99, UI_DIM);
-        ui_print(fb, 208, y, name, 5, UI_TEXT);
+    if (s_waiting != NULL) {
+        ui_print(fb, 132, 154, s_refused ? "Another key" : "Press a key", 99, UI_TITLE);
+    } else {
+        ui_print(fb, 132, 154, "Click to edit", 99, UI_DIM);
     }
-    ui_print(fb, 132, 160, "Mouse: tap the", 99, UI_DIM);
-    ui_print(fb, 132, 172, "screen above", 15, UI_DIM);
+    ui_button(fb, &k_reset, "Reset all", false);
 }
 
 /* ----------------------------------------------------------------- area */
@@ -187,12 +246,14 @@ void ui_toggle_online(void) {
 
 static void press(int x, int y) {
     if (y < TAB_H) {
+        s_waiting = NULL;
         s_tab = x * TAB_COUNT / PC_SCREEN_W;
         mp_ui_set_typing(false);
         return;
     }
     switch (s_tab) {
     case TAB_SETTINGS: click_settings(x, y); break;
+    case TAB_CONTROLS: click_controls(x, y); break;
     case TAB_ONLINE:   mp_ui_click(x, y); break;
     default:           break;
     }
@@ -212,6 +273,9 @@ bool ui_event(const SDL_Event *ev) {
     if (s_tab == TAB_ONLINE && mp_ui_typing() && shown() && mp_ui_event(ev)) {
         return true;
     }
+    if (s_waiting != NULL && shown() && s_tab == TAB_CONTROLS && control_event(ev)) {
+        return true;
+    }
     switch (ev->type) {
     case SDL_KEYDOWN:
         if (ui_over_top() && ev->key.keysym.sym == SDLK_ESCAPE) {
@@ -225,6 +289,7 @@ bool ui_event(const SDL_Event *ev) {
         }
         if (!shown() || !pc_gfx_window_to_ui(ev->button.x, ev->button.y, &x, &y)) {
             mp_ui_set_typing(false);   /* back to the game */
+            s_waiting = NULL;
             return false;
         }
         s_pressed = true;
